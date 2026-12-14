@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>GoPlant + SKF</title>
+<meta name="claude:search" content="Веб-приложение для чтения беспроводных датчиков вибрации SKF QuickCollect по Bluetooth с телефона. Подключение к датчику, живые значения скорости, огибающей и температуры, замер со спектрами и экспорт в CSV. Похоже на мобильный виброанализатор.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1240e0">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0f1a,#e8ecf8);--mut:light-dark(#5a6275,#98a2bb);--zone:light-dark(#eef2ff,#141a2e);--line:light-dark(#d6ddf2,#252d47);--blue:#1240e0;--good:#14894a;--warn:#c98a00;--crit:#d0241c}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom)}
+header{background:var(--blue);color:#fff;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font:600 22px/1.1 "Space Grotesk",Inter,sans-serif;margin:0;flex:1}
+h2{font:600 18px/1.2 "Space Grotesk",Inter,sans-serif;margin:0 0 8px}
+#st{font-size:14px;opacity:.95}
+main{max-width:760px;margin:0 auto;padding:12px 14px 40px;display:grid;gap:14px}
+section{background:var(--zone);border-radius:12px;padding:14px}
+button,select,input{font:inherit;font-size:16px;border-radius:10px}
+button{min-height:44px;padding:8px 14px;border:0;background:var(--blue);color:#fff;font-weight:600;cursor:pointer}
+button.sec{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+button:disabled{opacity:.4}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #7da0ff;outline-offset:2px}
+input,select{min-height:44px;padding:8px 10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row>button{flex:1 1 140px}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tile{background:var(--bg);border-radius:10px;padding:10px;border-top:6px solid var(--line)}
+.tile b{display:block;font:600 clamp(24px,8vw,40px)/1.1 "Space Grotesk",Inter,sans-serif;font-variant-numeric:tabular-nums}
+.tile span{font-size:13px;color:var(--mut)}
+.tile.good{border-color:var(--good)}.tile.warn{border-color:var(--warn)}.tile.crit{border-color:var(--crit)}
+.info{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:4px 12px;font-size:14px;margin-top:8px}
+.info div span{color:var(--mut);display:block;font-size:13px}
+.prog{height:8px;background:var(--bg);border-radius:4px;overflow:hidden;margin-top:8px}
+.prog i{display:block;height:100%;width:0;background:var(--blue);transition:width .2s}
+canvas{width:100%;height:200px;display:block;background:var(--bg);border-radius:10px;touch-action:none}
+.cap{font-size:13px;color:var(--mut);margin:6px 0 2px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.tabs{display:flex;gap:6px;overflow-x:auto}
+.tabs button{flex:none;background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+.tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left;font-variant-numeric:tabular-nums}
+th{font-weight:600;color:var(--mut);font-size:13px}
+.scroll{overflow-x:auto}
+#log{font:12px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto;background:var(--bg);padding:8px;border-radius:8px}
+.warnbox{background:#ffd84a;color:#101418;border-radius:12px;padding:12px 14px;font-size:15px}
+.hidden{display:none!important}
+dialog{border:0;border-radius:14px;max-width:min(560px,94vw);background:var(--bg);color:var(--ink);padding:16px}
+dialog::backdrop{background:#0008}
+textarea{width:100%;height:40vh;font:12px ui-monospace,Menlo,monospace;background:var(--zone);color:var(--ink);border:0;border-radius:8px;padding:8px}
+label{font-size:13px;color:var(--mut)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#fff6;margin-right:6px}
+.dot.on{background:#5cf08f}
+#v-gp,#v-sensor{display:grid;gap:14px}
+.nav{display:flex;gap:6px}.nav button{flex:1;background:transparent;color:var(--ink);border:1.5px solid var(--line)}.nav button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.gT.on{background:var(--ink)!important;color:var(--bg)!important}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><h1>GoPlant + SKF</h1><div id="st"><span class="dot" id="dot"></span><span id="stt">Не подключено</span></div></header>
+<main>
+<div class="nav"><button id="nGp" class="on">Обходы GoPlant</button><button id="nSn">Датчик SKF</button></div>
+<div id="v-gp">
+<section id="gpLogin">
+ <h2>Вход в GoPlant</h2>
+ <div style="display:grid;gap:8px">
+  <div><label for="gSrv">Сервер</label><input id="gSrv" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+  <div><label for="gUser">Логин</label><input id="gUser" autocomplete="username" autocapitalize="off" spellcheck="false"></div>
+  <div><label for="gPwd">Пароль</label><input id="gPwd" type="password" autocomplete="current-password"></div>
+ </div>
+ <div class="row" style="margin-top:10px"><button id="gLoginB">Войти</button></div>
+ <div class="cap"><span id="gLoginMsg">Пароль не сохраняется. На сервер он уходит так же, как из официального приложения.</span></div>
+</section>
+
+<section id="gpMain" class="hidden">
+ <div class="row" style="justify-content:space-between">
+  <div><b id="gWho"></b><div style="font-size:13px;color:var(--mut)" id="gSyncInfo"></div></div>
+ </div>
+ <div class="row" style="margin-top:8px">
+  <button id="gSyncB">Обновить с сервера</button>
+  <button id="gLogoutB" class="sec">Выйти</button>
+ </div>
+ <div class="prog"><i id="gPg"></i></div>
+ <div class="cap"><span id="gMsg"></span></div>
+</section>
+
+<section id="gpList" class="hidden">
+ <div class="row" style="gap:6px">
+  <button class="sec gT on" data-g="rounds" style="flex:1">Маршруты</button>
+  <button class="sec gT" data-g="drafts" style="flex:1">Начатые</button>
+  <button class="sec gT" data-g="forms" style="flex:1">Формы</button>
+ </div>
+ <input id="gFind" placeholder="Поиск" style="margin-top:8px" autocomplete="off">
+ <div id="gItems" style="margin-top:8px;display:grid;gap:6px"></div>
+</section>
+
+<section id="gpRound" class="hidden">
+ <button class="sec" id="gBackList">← К списку</button>
+ <h2 id="gRName" style="margin-top:10px"></h2>
+ <div class="cap"><span id="gRInfo"></span></div>
+ <div id="gEls" style="display:grid;gap:6px;margin-top:6px"></div>
+ <div class="row" style="margin-top:10px">
+  <button id="gRDraftB" class="sec">Сохранить черновик на сервер</button>
+  <button id="gRCommitB">Завершить маршрут</button>
+ </div>
+ <div class="row" style="margin-top:6px"><button id="gRDelB" class="sec">Удалить локально</button></div>
+</section>
+
+<section id="gpForm" class="hidden">
+ <button class="sec" id="gBackRound">← Назад</button>
+ <h2 id="gFName" style="margin-top:10px"></h2>
+ <div class="cap"><span id="gFInfo"></span></div>
+ <div id="gSteps" style="display:grid;gap:10px;margin-top:6px"></div>
+ <div class="row" style="margin-top:12px">
+  <button id="gFDraftB" class="sec">Сохранить как черновик</button>
+  <button id="gFDoneB">Готово</button>
+ </div>
+</section>
+
+<section>
+ <div class="row">
+  <button class="sec" id="gDiagB">Данные для разработчика</button>
+  <label style="display:flex;gap:6px;align-items:center;color:var(--ink);flex:1 1 200px"><input type="checkbox" id="gDry" style="width:auto;min-height:0"> Пробный режим: ничего не отправлять, показывать, что ушло бы</label>
+ </div>
+</section>
+</div>
+<div id="v-sensor" class="hidden">
+<div id="nobt" class="warnbox hidden">Этот браузер не поддерживает Bluetooth. На iPhone откройте эту страницу в приложении <b>Bluefy</b> (бесплатно в App Store). Safari и Chrome на iPhone не умеют работать с Bluetooth. Кнопка «Демо» работает везде.</div>
+
+<section>
+ <h2>Датчик</h2>
+ <div class="row">
+  <button id="bConn">Подключить датчик</button>
+  <button id="bDisc" class="sec" disabled>Отключить</button>
+  <button id="bDemo" class="sec">Демо</button>
+ </div>
+ <div class="row" style="margin-top:8px;font-size:14px"><label style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="cAll" style="width:auto;min-height:0"> Показать все Bluetooth-устройства</label></div>
+ <div class="info" id="info"></div>
+</section>
+
+<section>
+ <h2>Замер</h2>
+ <div class="tiles">
+  <div class="tile" id="tV"><span>Скорость, мм/с RMS</span><b id="vV">–</b></div>
+  <div class="tile" id="tE"><span>Огибающая, gE</span><b id="vE">–</b></div>
+  <div class="tile" id="tT"><span>Температура, °C</span><b id="vT">–</b></div>
+ </div>
+ <div style="margin-top:10px"><label for="pt">Точка (насос, подшипник)</label><input id="pt" placeholder="Например: Насос 3, подшипник со стороны муфты" autocomplete="off"></div>
+ <div class="row" style="margin-top:10px">
+  <button id="bLive" disabled>▶ Live</button>
+  <button id="bStop" class="sec" disabled>■ Стоп</button>
+  <button id="bSnap" disabled>Замер со спектром</button>
+ </div>
+ <div class="prog"><i id="pg"></i></div>
+ <div class="cap"><span id="msg">Подключите датчик или нажмите «Демо».</span></div>
+</section>
+
+<section id="specs" class="hidden">
+ <h2>Спектры</h2>
+ <div class="cap"><span>Скорость, мм/с RMS</span><span id="rv"></span></div>
+ <canvas id="cv"></canvas>
+ <div class="cap"><span>Огибающая, gE</span><span id="re"></span></div>
+ <canvas id="ce"></canvas>
+ <div class="row" style="margin-top:10px">
+  <button id="bSave" class="sec">Сохранить замер (CSV)</button>
+  <button id="bShare" class="sec">Поделиться</button>
+ </div>
+</section>
+
+<section>
+ <div class="tabs" role="tablist">
+  <button class="on" data-t="hist">Журнал</button>
+  <button data-t="thr">Пороги</button>
+  <button data-t="lg">Лог обмена</button>
+ </div>
+ <div id="p-hist" style="margin-top:10px">
+  <div class="scroll"><table><thead><tr><th>Время</th><th>Точка</th><th>Скор.</th><th>gE</th><th>°C</th><th></th></tr></thead><tbody id="hb"></tbody></table></div>
+  <div class="row" style="margin-top:10px">
+   <button id="bHist" class="sec">Скачать журнал CSV</button>
+   <button id="bHistCopy" class="sec">Копировать</button>
+   <button id="bHistClr" class="sec">Очистить</button>
+  </div>
+ </div>
+ <div id="p-thr" class="hidden" style="margin-top:10px">
+  <div class="grid2">
+   <div><label>Скорость: внимание</label><input type="number" step="0.1" id="t_vw"></div><div><label>Скорость: авария</label><input type="number" step="0.1" id="t_vc"></div>
+   <div><label>Огибающая: внимание</label><input type="number" step="0.1" id="t_gw"></div><div><label>Огибающая: авария</label><input type="number" step="0.1" id="t_gc"></div>
+   <div><label>Температура: внимание</label><input type="number" step="1" id="t_tw"></div><div><label>Температура: авария</label><input type="number" step="1" id="t_tc"></div>
+  </div>
+ </div>
+ <div id="p-lg" class="hidden" style="margin-top:10px">
+  <div id="log"></div>
+  <div class="row" style="margin-top:10px">
+   <button id="bLog" class="sec">Сохранить лог</button>
+   <button id="bLogCopy" class="sec">Копировать лог</button>
+   <button id="bLogClr" class="sec">Очистить</button>
+  </div>
+ </div>
+</section>
+<p style="font-size:13px;color:var(--mut);margin:0">Версия 1.0. Поддерживаются CMDT 392 (QuickCollect) и CMDT 390/391. Данные хранятся только на этом телефоне.</p>
+</div>
+<p style="font-size:13px;color:var(--mut);margin:0">GoPlant-клиент 0.1: вход, маршруты, формы, отправка. Работает с сервером GoPlant под вашим логином.</p>
+</main>
+
+<dialog id="dlg"><h2 id="dT">Файл</h2><p style="font-size:14px;margin:0 0 8px">Если файл не скачался, скопируйте текст и вставьте в Заметки или письмо.</p><textarea id="dX" readonly></textarea><div class="row" style="margin-top:8px"><button id="dCopy">Копировать</button><button id="dClose" class="sec">Закрыть</button></div></dialog>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const U=s=>s.toLowerCase();
+const QC2_SVC=U('00000150-0000-3030-2E32-43515F464B53'),QC2_DIAG=U('01C00150-0000-3030-2E32-43515F464B53'),QC2_CMD=U('02C00150-0000-3030-2E32-43515F464B53'),QC2_DATA=U('03C00150-0000-3030-2E32-43515F464B53');
+const QC1_SVC=U('3B573694-2F4C-4CE8-ABCE-49A4B318D36E'),QC1_CTRL=U('769F4EFE-A9CA-4B56-9100-E4876BC86DF5'),QC1_STATUS=U('1F48DFF6-D07F-4474-A33C-669E748641BB'),QC1_OVR=U('81B4A718-D051-4FED-B15C-62E46DD22502'),QC1_FFT=U('02AC8FA7-E15C-42CF-9182-F287DC9968D7');
+const S16=n=>'0000'+n.toString(16).padStart(4,'0')+'-0000-1000-8000-00805f9b34fb';
+const DIS=S16(0x180a),BATS=S16(0x180f),BATL=S16(0x2a19);
+const DISC={manufacturer:S16(0x2a29),model:S16(0x2a24),serial:S16(0x2a25),firmware:S16(0x2a26),hw:S16(0x2a27)};
+const RESP={1:'OK',0xEF:'INCORRECT SIZE',0xEE:'ERROR',0xE0:'NOT IMPLEMENTED',0xE4:'CONFIG FAIL',0xE5:'CONFIG SIGNATURE WRONG',0xE6:'FOTA LOW BATTERY',0xD0:'CONFIG DATA'};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const hex=b=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join(' ');
+const bytes=dv=>new Uint8Array(dv.buffer,dv.byteOffset,dv.byteLength).slice();
+const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+// ---------------- log
+const logLines=[];
+function L(s){const t=new Date().toTimeString().slice(0,8)+'.'+String(Date.now()%1000).padStart(3,'0');logLines.push(t+'  '+s);if(logLines.length>5000)logLines.splice(0,1000);if(!$('p-lg').classList.contains('hidden'))renderLog();}
+let logTimer=0;function renderLog(){clearTimeout(logTimer);logTimer=setTimeout(()=>{const el=$('log');el.textContent=logLines.slice(-400).join('\n');el.scrollTop=el.scrollHeight},100)}
+
+// ---------------- protocol
+function kindFromName(n){if(!n)return'';if(n.includes('CMDT392')||n.includes('CMDT-392')||n==='QuickCollect')return'QC2';if(n.includes('CMDT'))return'QC1';return''}
+function pathReq(en,fmax=50,lines=100,hp=0,win=0){return{en,fmax,lines,hp,win}}
+const SNAP_PATHS=[pathReq(false),pathReq(true,1000,800,10,1),pathReq(false),pathReq(true,2000,1600,10,1)];
+function qc2Start(paths,view,mid,cont){const a=[1,0,1,0,1,0,cont?1:0];for(const p of paths){if(!p.en)a.push(0,0,50,0,100,0,0,0,0);else a.push(1,view,p.fmax&255,p.fmax>>8,p.lines&255,p.lines>>8,p.hp,p.win,mid&255)}return new Uint8Array(a)}
+const QC2_STOP=new Uint8Array([2,0,1,0,1,0]),QC2_CFG=new Uint8Array([0,0,1,0,1,0,0x50,0]);
+const QC1_ON=new Uint8Array([4,1]),QC1_OFF=new Uint8Array([4,0]),QC1_ALL=new Uint8Array([0,3]);
+const dvOf=b=>new DataView(b.buffer,b.byteOffset,b.byteLength);
+function hdr(b){if(b.length<16)return null;const d=dvOf(b);return{id:d.getUint16(0,true),pkt:d.getUint16(2,true),total:d.getUint16(4,true),path:b[6],en:b[7],view:b[8],fmax:d.getUint16(9,true),lines:d.getUint16(11,true),mid:b[15]}}
+const fin=x=>Number.isFinite(x)?x:null;
+function qc2Overall(b){if(b.length!==32)return null;const d=dvOf(b);if(d.getUint16(0,true)!==0x5001)return null;const o={path:b[6],p2p:d.getFloat32(16,true),rms:d.getFloat32(20,true),peak:d.getFloat32(24,true),temp:fin(d.getFloat32(28,true))};if(o.path===1)o.vel=o.rms;else if(o.path===3)o.ge=o.p2p;return o}
+function qc2Diag(b){if(!b||b.length!==32)return null;const d=dvOf(b),o=6;return{version:d.getUint16(o,true),battery:d.getUint16(o+2,true),sensorT:d.getInt32(o+4,true)/100,boardT:d.getInt32(o+8,true)/100,session:d.getUint32(o+16,true),voltage:d.getUint16(o+20,true)/1000}}
+function qc2Config(b){if(b.length<56)return null;const d=dvOf(b);if(d.getUint16(0,true)!==0x2000||b[6]!==0xD0)return null;return{version:d.getUint32(7,true),serial:d.getUint32(15,true),calDate:d.getUint32(51,true)}}
+function qc1Overall(b){if(b.length<13)return null;const d=dvOf(b);return{vel:d.getFloat32(0,true),ge:d.getFloat32(4,true),temp:fin(d.getFloat32(8,true)),settled:!!(b[12]&1),overload:!!(b[12]&2)}}
+class Qc2Asm{constructor(){this.parts={};this.done={};this.lp=0;this.lt=0}
+ add(b){const h=hdr(b);if(!h||(h.id!==0x5003&&h.id!==0x5004))return false;let p=this.parts[h.path];
+  if(!p||h.pkt===1||p.h.mid!==h.mid||p.h.total!==h.total)p=this.parts[h.path]={h,v:[]};
+  const d=dvOf(b);for(let i=16;i+4<=b.length;i+=4)p.v.push(d.getFloat32(i,true));
+  this.lp=h.pkt;this.lt=h.total;
+  if(h.pkt===h.total){const n=p.v.length;this.done[h.path]={fmax:p.h.fmax,lines:p.h.lines,step:n>1?p.h.fmax/(n-1):0,v:p.v};delete this.parts[h.path]}
+  return true}}
+class Qc1Asm{constructor(){this.rx=0;this.vel=[];this.ge=[];this.complete=false}
+ add(b){if(b.length!==20||this.complete)return;const d=dvOf(b),r=this.rx;
+  if(r===0)this.ov=qc1Overall(b);
+  else if(r===20){this.blocks=b[1]===2?40:b[1]===3?80:0;this.vs=d.getFloat32(8,true);this.vel.push(d.getInt16(12,true)*this.vs);this.velEnd=40+this.blocks*20}
+  else if(r>=40&&r<this.velEnd){for(let i=0;i<20;i+=2)this.vel.push(d.getUint16(i,true)*this.vs)}
+  else if(r===this.velEnd){this.gs=d.getFloat32(8,true);this.ge.push(d.getInt16(12,true)*this.gs)}
+  else if(r>this.velEnd&&r<2460){for(let i=0;i<20;i+=2)this.ge.push(d.getUint16(i,true)*this.gs)}
+  this.rx+=20;if(this.rx>=2460)this.complete=true}
+ get progress(){return Math.min(100,this.rx*100/2460)}}
+
+// ---------------- thresholds
+const TH_DEF={vw:4.5,vc:7.1,gw:2,gc:4,tw:80,tc:90};
+let TH=Object.assign({},TH_DEF,LS.get('qc_th',{}));
+for(const k in TH_DEF){const el=$('t_'+k);el.value=TH[k];el.addEventListener('change',()=>{const v=parseFloat(el.value);if(Number.isFinite(v)){TH[k]=v;LS.set('qc_th',TH);paintTiles()}})}
+const lvl=(v,w,c)=>v==null||!Number.isFinite(v)?'':v>=c?'crit':v>=w?'warn':'good';
+
+// ---------------- state
+let dev=null,server=null,chars={},kind='',onNotify=null,ready=false,busy=false,live=false,mid=0,userDisconnect=false,demo=false;
+let info={},cur={vel:null,ge:null,temp:null},lastSnap=null;
+const nextMid=()=>(mid=mid%250+1);
+function status(s,on){$('stt').textContent=s;$('dot').classList.toggle('on',!!on)}
+function msg(s){$('msg').textContent=s}
+function prog(p){$('pg').style.width=Math.max(0,Math.min(100,p))+'%'}
+function ui(){const c=ready||demo;$('bConn').disabled=busy||ready;$('bDisc').disabled=!(ready||demo)||busy&&!live;$('bLive').disabled=!c||busy;$('bStop').disabled=!live;$('bSnap').disabled=!c||busy;$('bDemo').disabled=ready||busy}
+const f=(v,d)=>v==null||!Number.isFinite(v)?'–':v.toFixed(d);
+function paintTiles(){$('vV').textContent=f(cur.vel,2);$('vE').textContent=f(cur.ge,2);$('vT').textContent=f(cur.temp,1);
+ for(const[id,v,w,c]of[['tV',cur.vel,TH.vw,TH.vc],['tE',cur.ge,TH.gw,TH.gc],['tT',cur.temp,TH.tw,TH.tc]]){const t=$(id);t.classList.remove('good','warn','crit');const l=lvl(v,w,c);if(l)t.classList.add(l)}}
+function showOverall(o){if(o.vel!=null)cur.vel=o.vel;if(o.ge!=null)cur.ge=o.ge;if(o.temp!=null)cur.temp=o.temp;paintTiles();if(o.overload)msg('Перегрузка датчика');}
+function paintInfo(){const rows=[['Датчик',info.name],['Тип',info.kind==='QC2'?'CMDT 392 (QC2)':info.kind==='QC1'?'CMDT 390/391 (QC1)':info.kind],['Модель',info.model],['Серийный №',info.serial],['Прошивка',info.firmware],['Заряд',info.battery!=null?info.battery+' %':null],['Темп. датчика',info.sensorT!=null?info.sensorT.toFixed(1)+' °C':null],['Батарея',info.voltage?info.voltage.toFixed(2)+' В':null]];
+ const box=$('info');box.textContent='';for(const[k,v]of rows){if(v==null||v==='')continue;const d=document.createElement('div');const s=document.createElement('span');s.textContent=k;d.append(s,document.createTextNode(String(v)));box.append(d)}}
+
+// ---------------- BLE
+async function withTimeout(p,ms,what){let t;try{return await Promise.race([p,new Promise((_,j)=>t=setTimeout(()=>j(new Error(what+': нет ответа за '+ms/1000+' с')),ms))])}finally{clearTimeout(t)}}
+function onChar(e){const c=e.target,b=bytes(c.value);const u=c.uuid;L('← '+short(u)+' ['+b.length+'] '+hex(b));onNotify&&onNotify(u,b)}
+function short(u){return{[QC2_DATA]:'QC2 data',[QC2_CMD]:'QC2 cmd',[QC2_DIAG]:'QC2 diag',[QC1_OVR]:'QC1 overall',[QC1_FFT]:'QC1 fft',[QC1_STATUS]:'QC1 status',[QC1_CTRL]:'QC1 ctrl'}[u]||u.slice(0,8)}
+
+async function pick(){
+ const all=$('cAll').checked;
+ const opts={optionalServices:[QC2_SVC,QC1_SVC,DIS,BATS]};
+ if(all)opts.acceptAllDevices=true;else opts.filters=[{namePrefix:'CMDT'},{name:'QuickCollect'},{services:[QC2_SVC]},{services:[QC1_SVC]}];
+ L('Выбор устройства, фильтр: '+(all?'все':'CMDT / QuickCollect'));
+ const d=await navigator.bluetooth.requestDevice(opts);
+ L('Выбрано: '+(d.name||'(без имени)')+' id='+d.id);
+ return d;
+}
+async function connectOnce(attempt){
+ L('Попытка '+attempt+': gatt.connect()');
+ if(dev.gatt.connected){try{dev.gatt.disconnect()}catch(e){}await sleep(300)}
+ server=await withTimeout(dev.gatt.connect(),15000,'Подключение');
+ L('Соединение установлено, жду стабилизации связи');
+ await sleep(600+400*attempt); // как в Windows-версии: даём связи установиться до чтения сервисов
+ if(!dev.gatt.connected)throw new Error('датчик разорвал соединение сразу после подключения');
+ chars={};
+ const svcs=[];
+ for(const su of[QC2_SVC,QC1_SVC,DIS,BATS]){
+  let s=null;
+  for(let k=0;k<3&&!s;k++){try{s=await withTimeout(server.getPrimaryService(su),8000,'Сервис')}catch(e){if(e.name==='NotFoundError')break;L('  сервис '+short(su)+': '+e.message);await sleep(400)}}
+  if(s){svcs.push(s);}
+ }
+ if(!svcs.length)throw new Error('нужные сервисы не найдены');
+ for(const s of svcs){
+  let cs=null;
+  for(let k=0;k<3&&!cs;k++){try{cs=await withTimeout(s.getCharacteristics(),8000,'Характеристики')}catch(e){L('  характеристики '+s.uuid.slice(0,8)+': '+e.message);await sleep(300)}}
+  if(!cs)continue;
+  for(const c of cs){if(chars[c.uuid])continue;chars[c.uuid]=c;c.addEventListener('characteristicvaluechanged',onChar)}
+  L('  сервис '+s.uuid+' ('+cs.length+' хар-к)');
+ }
+ kind=chars[QC2_DATA]?'QC2':chars[QC1_OVR]?'QC1':'';
+ L('Тип датчика: '+(kind||'не распознан'));
+ if(!kind)throw new Error('характеристики датчика QuickCollect не найдены');
+}
+async function connect(){
+ if(!navigator.bluetooth){$('nobt').classList.remove('hidden');return}
+ busy=true;ui();
+ try{
+  if(!dev){dev=await pick();dev.addEventListener('gattserverdisconnected',onDisc)}
+  status('Подключение…');
+  let last=null;
+  for(let a=1;a<=4;a++){
+   msg('Подключение, попытка '+a+' из 4…');prog(a*20);
+   try{await connectOnce(a);last=null;break}catch(e){last=e;L('Попытка '+a+': '+e.message);try{dev.gatt.disconnect()}catch(_){}await sleep(1000*a)}
+  }
+  if(last)throw last;
+  ready=true;userDisconnect=false;
+  info={name:dev.name||'(без имени)',kind};
+  await readInfo();
+  paintInfo();status((dev.name||'Датчик')+' подключён',true);msg('Готово. Нажмите «Live» или «Замер со спектром».');prog(0);
+ }catch(e){
+  L('Ошибка: '+e.message);status('Не подключено');prog(0);
+  if(e.name==='NotFoundError'&&/cancel/i.test(e.message))msg('Выбор отменён.');
+  else msg('Не удалось подключиться: '+e.message+'. Нажмите кнопку на датчике и сразу «Подключить датчик». Закройте приложение SKF, если оно открыто. Поднесите телефон ближе.');
+  ready=false;
+ }
+ busy=false;ui();
+}
+async function readC(u){const c=chars[u];if(!c)return null;try{const v=await withTimeout(c.readValue(),5000,'Чтение');return bytes(v)}catch(e){L('Чтение '+short(u)+': '+e.message);return null}}
+async function readInfo(){
+ const td=new TextDecoder();
+ for(const[k,u]of Object.entries(DISC)){const b=await readC(u);if(b)info[k]=td.decode(b).replace(/\0+$/,'')}
+ if(kind==='QC2'){const b=await readC(QC2_DIAG);if(b){L('diag ['+b.length+'] '+hex(b));const d=qc2Diag(b);if(d){Object.assign(info,{battery:d.battery,sensorT:d.sensorT,voltage:d.voltage})}}}
+ else{const b=await readC(BATL);if(b&&b.length)info.battery=b[0]}
+}
+async function write(u,data){
+ const c=chars[u];if(!c)throw new Error('нет характеристики '+short(u));
+ L('→ '+short(u)+' ['+data.length+'] '+hex(data));
+ const p=c.properties;
+ if(p.writeWithoutResponse&&!p.write&&c.writeValueWithoutResponse)return c.writeValueWithoutResponse(data);
+ if(p.write&&c.writeValueWithResponse)return c.writeValueWithResponse(data);
+ return c.writeValue(data);
+}
+const subs=new Set();
+async function sub(u){const c=chars[u];if(!c)throw new Error('нет характеристики '+short(u));await withTimeout(c.startNotifications(),8000,'Подписка');subs.add(u)}
+async function trySub(u){try{await sub(u)}catch(e){L('Подписка '+short(u)+': '+e.message)}}
+async function unsub(u){if(!subs.has(u))return;try{await chars[u].stopNotifications()}catch(e){L('Отписка: '+e.message)}subs.delete(u)}
+function onDisc(){L('Соединение разорвано');const was=ready;ready=false;live=false;busy=false;onNotify=null;subs.clear();status('Не подключено');ui();
+ if(was&&!userDisconnect){msg('Датчик отключился (возможно, уснул). Нажмите кнопку на датчике и «Подключить датчик».');}}
+async function disconnect(){
+ if(demo){demoStop();demo=false;status('Не подключено');msg('Демо выключено.');ui();return}
+ userDisconnect=true;try{await stopAll()}catch(e){}try{dev&&dev.gatt.disconnect()}catch(e){}ready=false;status('Не подключено');ui();
+}
+
+// ---------------- live
+async function startLive(){
+ if(demo){demoLive();return}
+ busy=true;live=true;ui();msg('Live: прижмите датчик к точке замера.');
+ try{
+  if(kind==='QC2'){
+   onNotify=(u,b)=>{if(u===QC2_CMD&&b.length>6){L('Ответ датчика: '+(RESP[b[6]]||'0x'+b[6].toString(16)));return}if(u!==QC2_DATA)return;const o=qc2Overall(b);if(o)showOverall(o)};
+   await unsub(QC2_DATA);await trySub(QC2_CMD);await sub(QC2_DATA);
+   await write(QC2_CMD,qc2Start(SNAP_PATHS,3,nextMid(),true));
+  }else{
+   onNotify=(u,b)=>{if(u!==QC1_OVR)return;const o=qc1Overall(b);if(o)showOverall(o)};
+   await sub(QC1_OVR);await write(QC1_CTRL,QC1_ON);
+  }
+ }catch(e){L('Live: '+e.message);msg('Ошибка Live: '+e.message);live=false}
+ busy=false;ui();
+}
+async function stopAll(){
+ if(demo){demoStop();return}
+ onNotify=null;
+ try{
+  if(kind==='QC2'){await unsub(QC2_DATA);await write(QC2_CMD,QC2_STOP)}
+  else if(kind==='QC1'){await unsub(QC1_OVR);await unsub(QC1_FFT);await write(QC1_CTRL,QC1_OFF)}
+ }catch(e){L('Стоп: '+e.message)}
+ live=false;ui();
+}
+
+// ---------------- snapshot
+async function snapshot(){
+ if(live)await stopAll();
+ busy=true;ui();prog(1);msg('Замер… держите датчик неподвижно.');
+ const res={vel:null,ge:null,temp:null,vs:null,es:null};
+ let done;const finished=new Promise(r=>done=r);
+ try{
+  if(demo){await demoSnapshot(res)}
+  else if(kind==='QC2'){
+   const asm=new Qc2Asm();
+   onNotify=(u,b)=>{
+    if(u===QC2_CMD){if(b.length>6&&b[6]===0xD0){const c=qc2Config(b);L('Получена конфигурация датчика'+(c?' (serial '+c.serial+')':''))}else if(b.length>6)L('Ответ датчика: '+(RESP[b[6]]||'0x'+b[6].toString(16)));return}
+    if(u!==QC2_DATA)return;
+    const o=qc2Overall(b);
+    if(o){if(o.path===1)res.vel=o.rms;if(o.path===3)res.ge=o.p2p;if(o.temp!=null)res.temp=o.temp;showOverall(o)}
+    else if(asm.add(b)){const n=Object.keys(asm.done).length;prog(Math.min(99,(n+(asm.lt?asm.lp/asm.lt:0))/2*100))}
+    res.vs=asm.done[1]||null;res.es=asm.done[3]||null;
+    if(res.vel!=null&&res.ge!=null&&res.vs&&res.es)done(true);
+   };
+   await unsub(QC2_DATA);await trySub(QC2_CMD);await sub(QC2_DATA);
+   await write(QC2_CMD,QC2_CFG);await sleep(300);
+   await write(QC2_CMD,qc2Start(SNAP_PATHS,1,nextMid(),false));
+  }else{
+   const asm=new Qc1Asm();
+   onNotify=(u,b)=>{if(u!==QC1_FFT)return;asm.add(b);prog(asm.progress);
+    if(asm.complete){const o=asm.ov||{};res.vel=o.vel;res.ge=o.ge;res.temp=o.temp;if(asm.ov)showOverall(asm.ov);
+     res.vs={fmax:(asm.vel.length-1)*2.5,lines:asm.vel.length-1,step:2.5,v:asm.vel};res.es={fmax:(asm.ge.length-1)*2.5,lines:asm.ge.length-1,step:2.5,v:asm.ge};done(true)}};
+   await sub(QC1_FFT);await sleep(50);await write(QC1_CTRL,QC1_OFF);await sleep(50);await write(QC1_CTRL,QC1_ALL);
+  }
+  if(!demo){const ok=await Promise.race([finished,sleep(60000).then(()=>false)]);if(!ok)L('Таймаут: получены не все данные.');res.complete=ok;await stopAll()}else res.complete=true;
+  prog(100);
+  const m={time:new Date(),point:$('pt').value.trim(),sensor:info.name||'',model:info.model||'',serial:info.serial||'',firmware:info.firmware||'',vel:res.vel,ge:res.ge,temp:res.temp,battery:info.battery,vs:res.vs,es:res.es};
+  lastSnap=m;cur={vel:res.vel,ge:res.ge,temp:res.temp??cur.temp};paintTiles();
+  drawAll();
+  addHistory(m);
+  msg(res.complete?'Замер записан в журнал.':'Получено не всё (таймаут). Что пришло, записано в журнал.');
+ }catch(e){L('Замер: '+e.message);msg('Ошибка замера: '+e.message);try{await stopAll()}catch(_){}}
+ busy=false;ui();setTimeout(()=>prog(0),1500);
+}
+
+// ---------------- spectra drawing
+const charts={cv:null,ce:null};
+function drawAll(){if(!lastSnap)return;$('specs').classList.toggle('hidden',!(lastSnap.vs||lastSnap.es));charts.cv=lastSnap.vs;charts.ce=lastSnap.es;draw('cv');draw('ce');}
+const cursor={cv:null,ce:null};
+function draw(id){
+ const cv=$(id),s=charts[id];const w=cv.clientWidth,h=cv.clientHeight;if(!w)return;const r=devicePixelRatio||1;cv.width=w*r;cv.height=h*r;
+ const g=cv.getContext('2d');g.setTransform(r,0,0,r,0,0);g.clearRect(0,0,w,h);
+ const cs=getComputedStyle(document.body),ink=cs.color,mut=getComputedStyle($('msg')).color;
+ if(!s||!s.v.length){g.fillStyle=mut;g.font='14px Inter,sans-serif';g.fillText('Нет данных',12,24);return}
+ const L0=40,B=22,T=8,R=8,pw=w-L0-R,ph=h-B-T;
+ let mx=0;for(const v of s.v)if(Number.isFinite(v)&&v>mx)mx=v;mx=mx||1;mx*=1.08;
+ const fmax=s.step*(s.v.length-1)||s.fmax||1;
+ g.strokeStyle=mut;g.globalAlpha=.25;g.lineWidth=1;g.fillStyle=mut;g.font='11px Inter,sans-serif';
+ for(let i=0;i<=4;i++){const y=T+ph*(1-i/4);g.beginPath();g.moveTo(L0,y);g.lineTo(w-R,y);g.stroke()}
+ g.globalAlpha=1;for(let i=0;i<=4;i++){const y=T+ph*(1-i/4);g.fillText((mx*i/4).toPrecision(2),2,y+4)}
+ const nt=w<420?4:8;for(let i=0;i<=nt;i++){const x=L0+pw*i/nt;const t=String(Math.round(fmax*i/nt));g.fillText(t,Math.min(x-g.measureText(t).width/2,w-g.measureText(t).width),h-6)}
+ g.strokeStyle='#1240e0';g.lineWidth=1.2;g.beginPath();
+ const n=s.v.length,step=Math.max(1,Math.floor(n/(pw*2)));
+ for(let i=0;i<n;i+=step){let v=s.v[i];for(let k=1;k<step&&i+k<n;k++)v=Math.max(v,s.v[i+k]);const x=L0+pw*i/(n-1),y=T+ph*(1-(Number.isFinite(v)?v:0)/mx);i?g.lineTo(x,y):g.moveTo(x,y)}
+ g.stroke();
+ const ci=cursor[id];
+ if(ci!=null){const x=L0+pw*ci/(n-1);g.strokeStyle='#d0241c';g.beginPath();g.moveTo(x,T);g.lineTo(x,T+ph);g.stroke();
+  $(id==='cv'?'rv':'re').textContent=(ci*s.step).toFixed(1)+' Гц: '+s.v[ci].toFixed(4)}
+ else{let pi=0;for(let i=1;i<n;i++)if(s.v[i]>s.v[pi])pi=i;$(id==='cv'?'rv':'re').textContent='макс. '+s.v[pi].toFixed(3)+' на '+(pi*s.step).toFixed(1)+' Гц'}
+}
+for(const id of['cv','ce']){const cv=$(id);
+ const mv=e=>{const s=charts[id];if(!s)return;const rc=cv.getBoundingClientRect();const x=(e.touches?e.touches[0].clientX:e.clientX)-rc.left;const n=s.v.length;let i=Math.round((x-40)/(rc.width-48)*(n-1));i=Math.max(0,Math.min(n-1,i));
+  // привязка к ближайшему пику в окрестности 3 линий
+  let best=i;for(let k=Math.max(0,i-3);k<=Math.min(n-1,i+3);k++)if(s.v[k]>s.v[best])best=k;cursor[id]=best;draw(id);if(e.cancelable)e.preventDefault()};
+ cv.addEventListener('pointerdown',mv);cv.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType==='mouse')mv(e)});
+}
+const ro=new ResizeObserver(()=>{draw('cv');draw('ce')});ro.observe($('cv'));
+
+// ---------------- history & export
+const N=(v,d=4)=>v==null||!Number.isFinite(v)?'':String(+v.toFixed(d));
+const Q=s=>s==null?'':/[;"\n]/.test(s)?'"'+String(s).replace(/"/g,'""')+'"':String(s);
+const ts=d=>{const p=n=>String(n).padStart(2,'0');d=new Date(d);return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds())};
+let hist=LS.get('qc_hist',[]);
+function addHistory(m){hist.push({time:m.time.getTime(),point:m.point,sensor:m.sensor,serial:m.serial,vel:m.vel,ge:m.ge,temp:m.temp,battery:m.battery});if(hist.length>2000)hist.shift();LS.set('qc_hist',hist);renderHist()}
+function renderHist(){const tb=$('hb');tb.textContent='';
+ for(let i=hist.length-1;i>=Math.max(0,hist.length-50);i--){const h=hist[i];const tr=document.createElement('tr');
+  const cells=[ts(h.time).slice(5,16),h.point||'',N(h.vel,2),N(h.ge,2),N(h.temp,1)];
+  const ls=[null,null,lvl(h.vel,TH.vw,TH.vc),lvl(h.ge,TH.gw,TH.gc),lvl(h.temp,TH.tw,TH.tc)];
+  cells.forEach((c,k)=>{const td=document.createElement('td');td.textContent=c;if(ls[k])td.style.color=ls[k]==='good'?'var(--good)':ls[k]==='warn'?'var(--warn)':'var(--crit)';if(ls[k])td.style.fontWeight='600';tr.append(td)});
+  const td=document.createElement('td');const b=document.createElement('button');b.className='sec';b.textContent='×';b.style.minHeight='32px';b.style.padding='2px 10px';b.setAttribute('aria-label','Удалить строку');b.onclick=()=>{hist.splice(i,1);LS.set('qc_hist',hist);renderHist()};td.append(b);tr.append(td);tb.append(tr)}
+ if(!hist.length){const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=6;td.textContent='Замеров пока нет.';td.style.color='var(--mut)';tr.append(td);tb.append(tr)}}
+function histCsv(){return'Time;Point;Sensor;Serial;Velocity_mm_s_RMS;Envelope_gE;Temperature_C;Battery_%\n'+hist.map(h=>[ts(h.time),Q(h.point),Q(h.sensor),Q(h.serial),N(h.vel),N(h.ge),N(h.temp,1),h.battery??''].join(';')).join('\n')+'\n'}
+function measCsv(m){const a=[['Time',ts(m.time)],['Point',Q(m.point)],['Sensor',Q(m.sensor)],['Model',Q(m.model)],['Serial',Q(m.serial)],['Firmware',Q(m.firmware)],['Velocity_mm_s_RMS',N(m.vel)],['Envelope_gE',N(m.ge)],['Temperature_C',N(m.temp,1)],['Battery_%',m.battery??'']].map(r=>r.join(';')).join('\n');
+ let s=a+'\n\nVelocity_Hz;Velocity_mm_s;Envelope_Hz;Envelope_gE\n';const vs=m.vs,es=m.es;const n=Math.max(vs?vs.v.length:0,es?es.v.length:0);
+ for(let i=0;i<n;i++){const x=vs&&i<vs.v.length?N(i*vs.step,3)+';'+N(vs.v[i],6):';';const y=es&&i<es.v.length?N(i*es.step,3)+';'+N(es.v[i],6):';';s+=x+';'+y+'\n'}return s}
+const BOM='﻿';
+function fileName(base){const d=new Date(),p=n=>String(n).padStart(2,'0');return base+'_'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())+'.csv'}
+function download(name,text){
+ try{const blob=new Blob([BOM+text],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000)}catch(e){L('Скачивание: '+e.message)}
+ showText(name,text);
+}
+async function share(name,text){
+ try{const file=new File([BOM+text],name,{type:'text/csv'});if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});return}}catch(e){if(e.name==='AbortError')return;L('Поделиться: '+e.message)}
+ download(name,text);
+}
+function showText(t,x){$('dT').textContent=t;$('dX').value=x;try{$('dlg').showModal()}catch(e){$('dlg').setAttribute('open','')}}
+async function copy(t){try{await navigator.clipboard.writeText(t);msg('Скопировано.')}catch(e){showText('Текст',t)}}
+$('dCopy').onclick=()=>{const t=$('dX');t.select();copy(t.value)};
+$('dClose').onclick=()=>{try{$('dlg').close()}catch(e){$('dlg').removeAttribute('open')}};
+$('bSave').onclick=()=>{if(lastSnap)download(fileName('qc_'+(lastSnap.point||'zamer').replace(/[^\wа-яё-]+/gi,'_')),measCsv(lastSnap))};
+$('bShare').onclick=()=>{if(lastSnap)share(fileName('qc_'+(lastSnap.point||'zamer').replace(/[^\wа-яё-]+/gi,'_')),measCsv(lastSnap))};
+$('bHist').onclick=()=>share(fileName('qc_journal'),histCsv());
+$('bHistCopy').onclick=()=>copy(histCsv());
+let clrArm=0;$('bHistClr').onclick=e=>{if(Date.now()-clrArm>3000){clrArm=Date.now();e.target.textContent='Точно очистить?';setTimeout(()=>e.target.textContent='Очистить',3000);return}hist=[];LS.set('qc_hist',hist);renderHist();e.target.textContent='Очистить'};
+const logText=()=>'SKF QC Reader web 1.0\n'+navigator.userAgent+'\n\n'+logLines.join('\n');
+$('bLog').onclick=()=>share('qc_log_'+Date.now()+'.txt',logText());
+$('bLogCopy').onclick=()=>copy(logText());
+$('bLogClr').onclick=()=>{logLines.length=0;renderLog()};
+
+// ---------------- demo
+let demoTimer=0;
+const gauss=(x,c,w,a)=>a*Math.exp(-((x-c)**2)/(2*w*w));
+function demoStart(){demo=true;info={name:'ДЕМО CMDT392-0000000',kind:'QC2',model:'CMDT 392 (демо)',serial:'0000000',battery:87,sensorT:24.5};paintInfo();status('Демо-режим',true);msg('Демо: синтетические данные, датчик не нужен.');ui()}
+function demoLive(){live=true;ui();clearInterval(demoTimer);demoTimer=setInterval(()=>showOverall({vel:2.8+Math.random()*.6,ge:2.3+Math.random()*.5,temp:41+Math.random()}),700)}
+function demoStop(){clearInterval(demoTimer);live=false;ui()}
+async function demoSnapshot(res){
+ for(let p=0;p<=100;p+=10){prog(p);await sleep(120)}
+ const run=24.7,bpfo=88.3;
+ const vs={fmax:1000,lines:800,step:1000/800,v:[]};for(let i=0;i<=800;i++){const hz=i*vs.step;vs.v.push(.02+.01*Math.random()+gauss(hz,run,1,1.2)+gauss(hz,2*run,.8,.5)+gauss(hz,3*run,.8,.25)+gauss(hz,50,1,.3))}
+ const es={fmax:2000,lines:1600,step:2000/1600,v:[]};for(let i=0;i<=1600;i++){const hz=i*es.step;let v=.003+.002*Math.random();for(let k=1;k<=5;k++)v+=gauss(hz,k*bpfo,1.5,.35/k);es.v.push(v)}
+ Object.assign(res,{vel:3.1,ge:2.6,temp:41.8,vs,es});
+}
+
+// ---------------- tabs & wiring
+for(const b of document.querySelectorAll('.tabs button'))b.onclick=()=>{for(const x of document.querySelectorAll('.tabs button'))x.classList.toggle('on',x===b);for(const t of['hist','thr','lg'])$('p-'+t).classList.toggle('hidden',t!==b.dataset.t);if(b.dataset.t==='lg')renderLog();if(b.dataset.t==='hist')renderHist()};
+$('bConn').onclick=()=>{dev=null;connect()};
+$('bDisc').onclick=disconnect;
+$('bDemo').onclick=demoStart;
+$('bLive').onclick=startLive;
+$('bStop').onclick=stopAll;
+$('bSnap').onclick=snapshot;
+$('pt').value=LS.get('qc_point','');$('pt').addEventListener('input',()=>LS.set('qc_point',$('pt').value));
+if(!navigator.bluetooth)$('nobt').classList.remove('hidden');
+L('Запуск. Bluetooth API: '+(navigator.bluetooth?'есть':'нет')+'. '+navigator.userAgent);
+renderHist();paintTiles();ui();
+window.addEventListener('pagehide',()=>{try{if(ready){userDisconnect=true;dev.gatt.disconnect()}}catch(e){}});
+window.QC={get cur(){return cur},get ready(){return ready||demo},get last(){return lastSnap}};
+}
+</script>
+<script>
+{const a=document.getElementById('nGp'),b=document.getElementById('nSn'),g=document.getElementById('v-gp'),n=document.getElementById('v-sensor');const sw=t=>{a.classList.toggle('on',t==='g');b.classList.toggle('on',t==='s');g.classList.toggle('hidden',t!=='g');n.classList.toggle('hidden',t!=='s');try{localStorage.setItem('gp_view',t)}catch(e){}};a.onclick=()=>sw('g');b.onclick=()=>sw('s');sw(localStorage.getItem('gp_view')||'g')}
+</script>
+<script>
+{
+// ================= GoPlant client =================
+// Repeats the HTTP calls of the official SKF GoPlant mobile app 2026.1.7
+// (assets/www/scripts/scripts.*.js): auth/login, sync/{domain}, draftrounds/save.
+const $=id=>document.getElementById(id);
+const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){gMsg('Память телефона переполнена: '+e.message)}},del(k){localStorage.removeItem(k)}};
+const APP_VERSION='2026.1.7';
+const APP_VERSION_NUMBER=Number(APP_VERSION.split('.').map(f=>('0000'+f).substr(f.length,4)).join(''));
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clone=o=>JSON.parse(JSON.stringify(o));
+const pick=(o,...ks)=>{if(!o)return undefined;for(const k of ks){if(o[k]!=null&&o[k]!=='')return o[k]}return undefined};
+
+let S=LS.get('gp_session',null);           // {server,token,groupId,userId,name,login}
+let C=LS.get('gp_cache',{});               // {rounds:[],forms:[],assets:[],draftrounds:[],at}
+let W=LS.get('gp_work',{});                // local rounds in progress, by local key
+let view={tab:'rounds',roundKey:null,elIdx:null,form:null};
+if(!localStorage.getItem('gp_uuid'))localStorage.setItem('gp_uuid',(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random()).toUpperCase());
+
+function gMsg(s){$('gMsg').textContent=s||''}
+function gPg(p){$('gPg').style.width=Math.max(0,Math.min(100,p))+'%'}
+function saveWork(){LS.set('gp_work',W)}
+
+// ---- time format used by the app: timeZoneService.getUTC() -> 'yyyy/MM/dd hh:mm:ss a' of UTC clock
+function utcNow(){const d=new Date(),p=n=>String(n).padStart(2,'0');let h=d.getUTCHours();const a=h<12?'AM':'PM';h=h%12;if(h===0)h=12;
+ return d.getUTCFullYear()+'/'+p(d.getUTCMonth()+1)+'/'+p(d.getUTCDate())+' '+p(h)+':'+p(d.getUTCMinutes())+':'+p(d.getUTCSeconds())+' '+a}
+// appApi.generateInstanceID()
+function instanceId(){const s=((new Date()).getTime()+Math.floor(Math.random()*1e9))+'B'+Math.floor(Math.random()*1e9);return s.substring(0,s.indexOf('B'))}
+
+// ---------------- HTTP
+class GpError extends Error{constructor(m,status){super(m);this.status=status}}
+async function http(path,{params=null,body=null,auth=true}={}){
+ const base=(S&&S.server)||$('gSrv').value.trim();
+ let url=base.replace(/\/+$/,'')+path;
+ if(auth){
+  if(!S||!S.token)throw new GpError('Нужно войти заново.',401);
+  params=Object.assign({},params||{});
+  if(params.token==null)params.token=S.token;
+  if(!Object.keys(params).some(k=>k.toLowerCase()==='storagegroupid'))params.storageGroupId=S.groupId;
+  if(params.webAppVersion==null)params.webAppVersion=APP_VERSION;
+ }
+ if(params){const q=new URLSearchParams();for(const k in params)if(params[k]!=null)q.append(k,params[k]);url+='?'+q}
+ let r;
+ try{r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body==null?[]:body)})}
+ catch(e){throw new GpError('Нет связи с сервером, или сервер не принимает запросы с этой страницы. ('+e.message+')',0)}
+ const txt=await r.text();let data=null;try{data=txt?JSON.parse(txt):null}catch(e){}
+ if(!auth&&data)return data;
+ if(r.status===401){throw new GpError('Сессия закончилась (401). Войдите заново.',401)}
+ if(!r.ok)throw new GpError('Сервер ответил '+r.status+': '+(txt||'').slice(0,200),r.status);
+ if(data==null&&txt)throw new GpError('Сервер вернул не JSON: '+txt.slice(0,200),r.status);
+ return data;
+}
+
+// ---------------- login
+async function login(){
+ const server=$('gSrv').value.trim().replace(/\/+$/,'');
+ const user=$('gUser').value.trim(),pwd=$('gPwd').value;
+ if(!/^https?:\/\//.test(server)){$('gLoginMsg').textContent='Адрес сервера должен начинаться с https://';return}
+ if(!user||!pwd){$('gLoginMsg').textContent='Введите логин и пароль.';return}
+ LS.set('gp_server',server);LS.set('gp_login',user);
+ $('gLoginB').disabled=true;$('gLoginMsg').textContent='Вход…';
+ try{
+  const creds={device:'Offline',login:user,pwd,UUID:localStorage.getItem('gp_uuid'),webAppVersion:APP_VERSION,mobilePlatform:null,loginSource:'Mobile',webAppVersionNumber:APP_VERSION_NUMBER};
+  S={server};
+  const d=await http('/api/svc/auth/login',{body:creds,auth:false});
+  if(d&&d.goPlantSSOMsalPluginOptions&&d.goPlantSSOMsalPluginOptions.login)throw new GpError('Этот сервер требует вход через Microsoft. Такой вход пока не поддерживается.');
+  if(!d||!d.success)throw new GpError((d&&d.message)||'Сервер не принял логин или пароль.');
+  S={server,login:user,token:d.token,groupId:d.storageGroupId,userId:pick(d,'userID','userId','UserID','ID','id'),name:pick(d,'fullName','FullName','userName','name')||user,profile:d};
+  delete S.profile.token;
+  LS.set('gp_session',S);$('gPwd').value='';
+  showMain();
+  if(!C.at)await syncAll();
+ }catch(e){S=null;$('gLoginMsg').textContent=e.message}
+ finally{$('gLoginB').disabled=false}
+}
+async function logout(){
+ if(S&&S.token){try{await fetch(S.server+'/api/svc/auth/logout?token='+encodeURIComponent(S.token))}catch(e){}}
+ S=null;LS.del('gp_session');showLogin();
+}
+
+// ---------------- sync (main.js syncNextHttp / httpServicePost3)
+async function syncDomain(domain){
+ const params={domain,storageGroupID:S.groupId,token:S.token,version:3,fingerprint:-1,appVersionNumber:APP_VERSION_NUMBER};
+ const out={meta:null,data:[]};
+ for(let guard=0;guard<500;guard++){
+  const d=await http('/api/svc/sync/'+domain,{params,body:[]});
+  if(d&&Array.isArray(d.data))out.data.push(...d.data);
+  if(d)for(const k in d)if(k!=='data'&&d[k]!=null)out[k]=d[k];
+  const g=d&&d.meta&&d.meta.syncCacheGuid;
+  if(g){params.syncCacheGuid=g}else break;
+ }
+ return out;
+}
+async function syncAll(){
+ const doms=['rounds','forms','assets','draftrounds'];
+ $('gSyncB').disabled=true;gPg(2);
+ const next={};let i=0;
+ try{
+  for(const d of doms){gMsg('Загрузка: '+{rounds:'маршруты',forms:'формы',assets:'оборудование',draftrounds:'начатые маршруты'}[d]+'…');
+   const r=await syncDomain(d);next[d]=(r.data||[]).filter(x=>x&&x.operation!=='delete');if(d==='assets'&&r.settings)next.assetSettings=r.settings;gPg(++i/doms.length*100)}
+  next.at=Date.now();C=next;LS.set('gp_cache',C);
+  gMsg('Загружено: маршрутов '+C.rounds.length+', форм '+C.forms.length+', оборудования '+C.assets.length+'.');
+ }catch(e){gMsg(e.message);if(e.status===401){S=null;LS.del('gp_session');showLogin()}}
+ finally{$('gSyncB').disabled=false;setTimeout(()=>gPg(0),800);renderAll()}
+}
+
+// ---------------- lookups
+const roundId=r=>pick(r,'roundId','RoundId','ID');
+const roundName=r=>pick(r,'roundName','RoundName','name')||('Маршрут '+roundId(r));
+const formId=f=>pick(f,'formDefinitionID','formDefinitionId','FormDefinitionID','ID');
+const formName=f=>pick(f,'formName','FormName','name')||(f.forms&&f.forms[0]&&pick(f.forms[0],'formName','name'))||('Форма '+formId(f));
+const assetId=a=>pick(a,'ID','id','assetId','AssetId');
+const assetName=a=>pick(a,'tag','Tag','assetTag','name','assetName','description')||('Оборудование '+assetId(a));
+function byId(list,fn,id){if(id==null)return null;return (list||[]).find(x=>String(fn(x))===String(id))||null}
+function elName(el){
+ const n=pick(el,'elementName','name','formName','tag','assetTag','description');if(n)return n;
+ if(el.elementType==='form'){const f=byId(C.forms,formId,el.elementId);return f?formName(f):'Форма '+el.elementId}
+ const a=byId(C.assets,assetId,el.associatedId);return a?assetName(a):'Элемент '+(el.elementId??el.Id);
+}
+function formForElement(el){
+ if(el.form)return el.form;
+ let id=null;
+ if(el.elementType==='form')id=el.elementId;
+ id=id??pick(el,'formDefinitionID','formDefinitionId','formId','FormId');
+ if(id==null&&el.elementType!=='form'){const a=byId(C.assets,assetId,el.associatedId);if(a)id=pick(a,'formDefinitionID','formId','publishedFormId')??(Array.isArray(a.forms)&&a.forms[0]&&formId(a.forms[0]));if(id==null)id=el.elementId}
+ const f=byId(C.forms,formId,id);
+ return f?clone(f):null;
+}
+function pagesOf(f){if(!f)return[];if(Array.isArray(f.forms)&&f.forms[0]&&Array.isArray(f.forms[0].pages))return f.forms[0].pages;if(Array.isArray(f.pages))return f.pages;return[]}
+const ST_TXT={0:'не начат',3:'удалён',4:'пропущен',7:'черновик',8:'готов',11:'в работе'};
+
+// ---------------- rendering: list
+function showLogin(){$('gpLogin').classList.remove('hidden');for(const id of['gpMain','gpList','gpRound','gpForm'])$(id).classList.add('hidden')}
+function showMain(){$('gpLogin').classList.add('hidden');$('gpMain').classList.remove('hidden');$('gWho').textContent=(S.name||S.login)+' · '+S.server.replace(/^https?:\/\//,'');openList()}
+function openList(){view.roundKey=null;view.form=null;$('gpList').classList.remove('hidden');$('gpRound').classList.add('hidden');$('gpForm').classList.add('hidden');renderAll()}
+function renderAll(){
+ $('gSyncInfo').textContent=C.at?'Обновлено '+new Date(C.at).toLocaleString('ru-RU'):'Данные ещё не загружены';
+ for(const b of document.querySelectorAll('.gT'))b.classList.toggle('on',b.dataset.g===view.tab);
+ const q=$('gFind').value.trim().toLowerCase();const box=$('gItems');box.textContent='';
+ const item=(title,sub,fn)=>{const b=document.createElement('button');b.className='sec';b.style.cssText='text-align:left;display:block;width:100%';b.innerHTML='<b>'+esc(title)+'</b>'+(sub?'<div style="font-size:13px;color:var(--mut);font-weight:400">'+esc(sub)+'</div>':'');b.onclick=fn;box.appendChild(b)};
+ const match=t=>!q||String(t).toLowerCase().includes(q);
+ if(view.tab==='rounds'){
+  const rs=(C.rounds||[]).filter(r=>match(roundName(r)));
+  if(!rs.length)box.innerHTML='<div class="cap">Маршрутов нет. Нажмите «Обновить с сервера».</div>';
+  for(const r of rs){const vs=r.variants||[];
+   if(vs.length<=1)item(roundName(r),(vs[0]?((vs[0].elements||[]).length+' точек'):''),()=>startRound(r,vs[0]));
+   else for(const v of vs)item(roundName(r)+' · '+(v.variantName||v.variantId),(v.elements||[]).length+' точек',()=>startRound(r,v));}
+ }else if(view.tab==='drafts'){
+  const local=Object.entries(W);
+  for(const [k,w] of local){if(!match(w.round.roundName))continue;const els=w.round.variants[0].elements||[];const done=els.filter(e=>e.statusId===8).length;
+   item((w.round.draftName||roundName(w.round)),'На этом телефоне · выполнено '+done+' из '+els.length+(w.unsent?' · есть неотправленное':''),()=>openRound(k))}
+  for(const d of (C.draftrounds||[])){if(Object.values(W).some(w=>String(w.round.draftRoundId)===String(d.draftRoundId)))continue;if(!match(pick(d,'draftName','roundName')))continue;
+   item(pick(d,'draftName','roundName')||'Черновик '+d.draftRoundId,'На сервере · '+(ST_TXT[d.statusId]||('статус '+d.statusId))+(d.savedByFullName?' · '+d.savedByFullName:''),()=>resumeServerDraft(d))}
+  if(!box.children.length)box.innerHTML='<div class="cap">Начатых маршрутов нет.</div>';
+ }else{
+  const fs=(C.forms||[]).filter(f=>match(formName(f)));
+  for(const f of fs)item(formName(f),'ID '+formId(f),()=>openStandaloneForm(f));
+  if(!fs.length)box.innerHTML='<div class="cap">Форм нет.</div>';
+ }
+}
+
+// ---------------- rounds (round.js setRoundData / main.js doSaveDraft)
+function startRound(r,v){
+ if(!v){alert('У маршрута нет вариантов (variants).');return}
+ const existing=Object.entries(W).find(([k,w])=>String(roundId(w.round))===String(roundId(r))&&String(w.round.variantId)===String(v.variantId)&&w.round.statusId!==8);
+ if(existing&&confirm('Этот маршрут уже начат на телефоне. Продолжить его?\n(Отмена = начать заново)'))return openRound(existing[0]);
+ const round=clone(r);round.variants=[clone(v)];
+ const t=utcNow();
+ Object.assign(round,{isNew:true,draftName:roundName(r)+' '+new Date().toLocaleString('ru-RU'),variantId:v.variantId,origin:'element',startDate:t,createdBy:S.userId,updateBy:S.userId,draftRoundId:instanceId(),statusId:7});
+ for(const el of round.variants[0].elements||[]){if(el.statusId==null)el.statusId=0;if(el.form==null&&el.statusId===0){el.createdBy=S.userId;el.createdDate=t}}
+ const key='r'+Date.now();W[key]={round,unsent:true,created:Date.now()};saveWork();openRound(key);
+}
+function resumeServerDraft(d){const key='r'+Date.now();W[key]={round:clone(d),unsent:false,created:Date.now()};saveWork();openRound(key)}
+function openRound(key){
+ view.roundKey=key;view.form=null;const w=W[key];if(!w)return openList();
+ $('gpList').classList.add('hidden');$('gpForm').classList.add('hidden');$('gpRound').classList.remove('hidden');
+ $('gRName').textContent=w.round.draftName||roundName(w.round);
+ const els=w.round.variants[0].elements||[];const done=els.filter(e=>e.statusId===8||e.statusId===4).length;
+ $('gRInfo').textContent='Выполнено '+done+' из '+els.length+(w.unsent?' · есть неотправленное':'')+(w.lastSent?' · отправлено '+new Date(w.lastSent).toLocaleTimeString('ru-RU'):'');
+ const box=$('gEls');box.textContent='';
+ els.forEach((el,i)=>{const b=document.createElement('button');b.className='sec';b.style.cssText='text-align:left;display:flex;gap:10px;align-items:center;width:100%';
+  const st=el.statusId===8?'✅':el.statusId===4?'⏭':el.statusId===7?'📝':'⬜';
+  b.innerHTML='<span style="font-size:20px">'+st+'</span><span style="flex:1"><b>'+esc(elName(el))+'</b>'+(el.elementRequired?' <span style="color:var(--crit)">*</span>':'')+'<div style="font-size:13px;color:var(--mut);font-weight:400">'+esc(ST_TXT[el.statusId]||'')+'</div></span>';
+  b.onclick=()=>openElement(i);box.appendChild(b)});
+}
+function openElement(i){
+ const w=W[view.roundKey];const el=w.round.variants[0].elements[i];
+ const f=formForElement(el);
+ if(!f){alert('Не нашёл форму для этой точки в загруженных данных. Нажмите «Данные для разработчика» и пришлите файл, я поправлю.');return}
+ view.elIdx=i;view.form=f;view.standalone=false;
+ if(!f.__start)f.__start=utcNow();
+ renderForm(elName(el));
+}
+function openStandaloneForm(f){view.roundKey=null;view.elIdx=null;view.form=clone(f);view.standalone=true;view.form.__start=utcNow();
+ $('gpList').classList.add('hidden');renderForm(formName(f))}
+
+// ---------------- form runner
+function stepText(s){return pick(s,'questionText','text','stepText','name')||''}
+function isHidden(s){return s.hiddenFromAllEyes===true||s.visible===false}
+function setAnswer(s,value,hidden){s.answer=s.answer||{};s.answer.value=value;if(hidden!==undefined)s.answer.hiddenValue=hidden;
+ const t=utcNow();s.answer.answerTime=t;if(s.answer.created==null||s.answer.created===''){s.answer.created=t;s.answer.createdBy=S.userId}}
+function pulseKind(s){
+ const k=(s.pulseAnswerProperty||'')+' '+JSON.stringify(s.stepCharacteristicMap||s.stepCharacteristicMapV2||'')+' '+stepText(s);
+ if(/Status/i.test(s.pulseAnswerProperty||''))return null;
+ if(/Velocity|скорост|mm\/s|мм\/с/i.test(k))return'vel';
+ if(/Acceleration|envelope|огибающ|\bgE\b/i.test(k))return'ge';
+ if(/Temperature|температур|°C/i.test(k))return'temp';
+ return null;
+}
+function renderForm(title){
+ $('gpRound').classList.add('hidden');$('gpForm').classList.remove('hidden');
+ $('gFName').textContent=title;
+ const f=view.form;const pages=pagesOf(f);const box=$('gSteps');box.textContent='';
+ if(!pages.length){box.innerHTML='<div class="cap">В форме не найдено страниц. Пришлите «Данные для разработчика».</div>'}
+ let n=0;
+ for(const p of pages){
+  if(pages.length>1||p.name){const h=document.createElement('h2');h.textContent=p.name||p.title||'';h.style.marginTop='8px';box.appendChild(h)}
+  for(const s of (p.steps||[])){if(isHidden(s))continue;n++;box.appendChild(stepEl(s))}
+ }
+ $('gFInfo').textContent=n+' шагов'+(window.QC?' · датчик: '+(QC.ready?'подключён':'не подключён'):'');
+ window.scrollTo(0,0);
+}
+function stepEl(s){
+ s.answer=s.answer||{};
+ const wrap=document.createElement('div');wrap.style.cssText='background:var(--bg);border-radius:10px;padding:10px';
+ const lab=document.createElement('div');lab.style.cssText='font-weight:600;margin-bottom:6px';lab.textContent=stepText(s)+(s.required?' *':'');wrap.appendChild(lab);
+ if(s.questionNote){const nt=document.createElement('div');nt.className='cap';nt.textContent=s.questionNote;wrap.appendChild(nt)}
+ const type=String(s.type||'').toLowerCase();const v=s.answer.value;
+ const inp=(t,extra)=>{const i=document.createElement('input');i.type=t;if(v!=null&&typeof v!=='object')i.value=v;Object.assign(i,extra||{});i.onchange=()=>setAnswer(s,i.value===''?null:(t==='number'?Number(i.value):i.value));wrap.appendChild(i);return i};
+ const opts=()=>(s.options||s.lookupOptions||[]).map(o=>typeof o==='object'?(o.text??o.value??o.name):o);
+ switch(type){
+  case'message':case'instructions':case'document':{lab.style.fontWeight='400';if(s.document&&s.document.name){const d=document.createElement('div');d.className='cap';d.textContent='Документ: '+s.document.name;wrap.appendChild(d)}break}
+  case'number':{const i=inp('number',{step:'any',inputMode:'decimal',placeholder:s.placeholder||''});
+   const pk=pulseKind(s);if(window.QC&&pk){const b=document.createElement('button');b.className='sec';b.style.marginTop='6px';b.textContent='📡 С датчика: '+{vel:'скорость',ge:'огибающая',temp:'температура'}[pk];
+    b.onclick=()=>{const val=QC.cur&&QC.cur[pk];if(val==null){alert('Нет значения с датчика. Подключите датчик и включите Live или сделайте замер на вкладке «Датчик».');return}const r=pk==='temp'?Math.round(val*10)/10:Math.round(val*100)/100;i.value=r;setAnswer(s,r)};wrap.appendChild(b)}
+   if(s.lastValue!=null){const c=document.createElement('div');c.className='cap';c.textContent='Прошлое значение: '+s.lastValue;wrap.appendChild(c)}
+   break}
+  case'text':case'scancode':case'barcode':case'lookup':case'previous':case'formula':{
+   if((type==='lookup')&&opts().length){selectEl(s,wrap,opts());break}
+   const i=inp('text',{placeholder:s.placeholder||''});if(type==='formula'||type==='previous'||s.disableUserInput){i.readOnly=true;i.placeholder='Заполняется автоматически'}break}
+  case'textarea':{const t=document.createElement('textarea');t.style.height='90px';t.style.fontSize='16px';t.value=v??'';t.onchange=()=>setAnswer(s,t.value||null);wrap.appendChild(t);break}
+  case'dropdown':selectEl(s,wrap,opts());break;
+  case'radio':case'boolean':{const os=opts().length?opts():(type==='boolean'?['Yes','No']:[]);const g=document.createElement('div');g.className='row';
+   for(const o of os){const b=document.createElement('button');b.className=v===o?'':'sec';b.textContent=o;b.onclick=()=>{setAnswer(s,o);for(const x of g.children)x.className=x===b?'':'sec'};g.appendChild(b)}wrap.appendChild(g);break}
+  case'checkbox':{const list=s.optionList||opts().map(t=>({text:t,checked:Array.isArray(v)&&v.includes(t)}));s.optionList=list;
+   for(const o of list){const l=document.createElement('label');l.style.cssText='display:flex;gap:8px;align-items:center;color:var(--ink);font-size:16px;padding:4px 0';const c=document.createElement('input');c.type='checkbox';c.style.cssText='width:auto;min-height:0';c.checked=!!o.checked;
+    c.onchange=()=>{o.checked=c.checked;const vals=list.filter(x=>x.checked).map(x=>x.text);setAnswer(s,vals.length?vals:null)};l.append(c,document.createTextNode(o.text));wrap.appendChild(l)}break}
+  case'date':inp('date');break;
+  case'time':inp('time');break;
+  case'datetime':inp('datetime-local');break;
+  case'location':{const b=document.createElement('button');b.className='sec';b.textContent=v?('📍 '+v):'📍 Взять координаты';b.onclick=()=>navigator.geolocation.getCurrentPosition(p=>{const val=p.coords.latitude.toFixed(6)+','+p.coords.longitude.toFixed(6);setAnswer(s,val);b.textContent='📍 '+val},e=>alert('Нет доступа к геопозиции: '+e.message));wrap.appendChild(b);break}
+  case'signature':case'canvas':signEl(s,wrap);break;
+  case'picture':{const i=document.createElement('input');i.type='file';i.accept='image/*';i.capture='environment';const im=document.createElement('img');im.style.cssText='max-width:100%;border-radius:8px;margin-top:6px';if(typeof v==='string'&&v.startsWith('data:'))im.src=v;
+   i.onchange=()=>{const file=i.files[0];if(!file)return;shrinkImage(file,1280).then(d=>{im.src=d;setAnswer(s,d)})};wrap.append(i,im);break}
+  default:{const c=document.createElement('div');c.className='cap';c.textContent='Тип шага «'+type+'» пока вводится как текст';wrap.appendChild(c);inp('text')}
+ }
+ return wrap;
+}
+function selectEl(s,wrap,os){const sel=document.createElement('select');sel.innerHTML='<option value=""></option>'+os.map(o=>'<option'+(o===s.answer.value?' selected':'')+'>'+esc(o)+'</option>').join('');sel.onchange=()=>setAnswer(s,sel.value||null);wrap.appendChild(sel)}
+function signEl(s,wrap){const c=document.createElement('canvas');c.style.height='180px';c.style.border='1.5px solid var(--line)';wrap.appendChild(c);
+ const ctx=c.getContext('2d');let drawing=false,dirty=false;
+ const fit=()=>{const r=c.getBoundingClientRect();c.width=r.width*devicePixelRatio;c.height=r.height*devicePixelRatio;ctx.scale(devicePixelRatio,devicePixelRatio);ctx.lineWidth=2.5;ctx.lineCap='round';ctx.strokeStyle='#000';ctx.fillStyle='#fff';ctx.fillRect(0,0,r.width,r.height);
+  if(typeof s.answer.value==='string'&&s.answer.value.startsWith('data:')){const im=new Image();im.onload=()=>ctx.drawImage(im,0,0,r.width,r.height);im.src=s.answer.value}};
+ requestAnimationFrame(fit);
+ const pos=e=>{const r=c.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+ c.onpointerdown=e=>{drawing=true;dirty=true;c.setPointerCapture(e.pointerId);ctx.beginPath();ctx.moveTo(...pos(e))};
+ c.onpointermove=e=>{if(!drawing)return;ctx.lineTo(...pos(e));ctx.stroke()};
+ c.onpointerup=()=>{drawing=false;if(dirty){setAnswer(s,c.toDataURL('image/png'));s.answer.accepted=true}};
+ const b=document.createElement('button');b.className='sec';b.textContent='Очистить подпись';b.style.marginTop='6px';b.onclick=()=>{s.answer.value=null;s.answer.accepted=false;dirty=false;const r=c.getBoundingClientRect();ctx.fillRect(0,0,r.width,r.height)};wrap.appendChild(b)}
+function shrinkImage(file,max){return new Promise(res=>{const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const k=Math.min(1,max/Math.max(im.width,im.height));const cv=document.createElement('canvas');cv.width=im.width*k;cv.height=im.height*k;cv.getContext('2d').drawImage(im,0,0,cv.width,cv.height);res(cv.toDataURL('image/jpeg',.8))};im.src=r.result};r.readAsDataURL(file)})}
+
+function missingRequired(f){const m=[];for(const p of pagesOf(f))for(const s of p.steps||[]){if(isHidden(s)||!s.required)continue;const v=s.answer&&s.answer.value;if(v==null||v===''||(Array.isArray(v)&&!v.length))m.push(stepText(s))}return m}
+
+// commit / draft one element (round.js setRoundData for the current element)
+async function finishForm(commit){
+ const f=view.form;
+ if(commit){const m=missingRequired(f);if(m.length){alert('Заполните обязательные шаги:\n• '+m.slice(0,10).join('\n• '));return}}
+ if(view.standalone){alert('Отдельная форма без маршрута пока только для просмотра. Откройте её через маршрут.');return}
+ const w=W[view.roundKey];const el=w.round.variants[0].elements[view.elIdx];const t=utcNow();const status=commit?8:7;
+ const start=f.__start;delete f.__start;
+ if(el.draftFormId==null||el.draftFormId===''){el.draftFormId=instanceId();el.createdDate=start;el.startDate=start}
+ f.draftID=el.draftFormId;f.roundId=w.round.roundId;
+ if(commit)el.endDate=t;
+ el.createdBy=el.createdBy||S.userId;el.lastUpdate=t;el.updateBy=S.userId;el.statusId=status;el.isNew=false;el.form=f;
+ w.round.updateBy=S.userId;w.unsent=true;saveWork();
+ view.form=null;openRound(view.roundKey);
+ await sendRound(view.roundKey,'draft',true);
+}
+
+async function sendRound(key,operation,quiet){
+ const w=W[key];if(!w)return;const r=w.round;
+ if(operation==='commit'){r.statusId=8}else if(r.statusId!==8){r.statusId=7}
+ r.updateBy=S.userId;
+ const params={storageGroupID:S.groupId,token:S.token,operation};
+ if($('gDry').checked){showJson('Пробный режим: ушло бы на /api/svc/draftrounds/save?operation='+operation,r);return}
+ try{
+  gMsg('Отправка…');
+  const d=await http('/api/svc/draftrounds/save',{params,body:r});
+  if(d&&d.form&&typeof d.form==='object'){w.round=d.form}
+  else if(d&&d.form==='roundIsNull')throw new GpError('Сервер ответил roundIsNull: маршрут не найден.');
+  w.round.isNew=false;w.unsent=false;w.lastSent=Date.now();w.lastResp=d&&typeof d==='object'?Object.fromEntries(Object.entries(d).filter(([k])=>k!=='form')):d;saveWork();
+  gMsg(operation==='commit'?'Маршрут завершён и отправлен.':'Сохранено на сервере.');
+  if(operation==='commit'){delete W[key];saveWork();alert('Маршрут отправлен на сервер.');openList()}else if(view.roundKey===key&&!view.form)openRound(key);
+ }catch(e){gMsg('Не отправлено: '+e.message+' Данные сохранены на телефоне.');if(!quiet)alert('Не отправлено: '+e.message+'\nДанные остались на телефоне, можно отправить позже.');if(view.roundKey===key&&!view.form)openRound(key)}
+}
+async function commitRound(){
+ const w=W[view.roundKey];const els=w.round.variants[0].elements||[];
+ const drafts=els.filter(e=>e.statusId===7).length;if(drafts){alert('Есть точки в черновике ('+drafts+'). Завершите их перед отправкой.');return}
+ const req=els.filter(e=>e.elementRequired&&(e.statusId===0||e.statusId===7)).length;if(req){alert('Не выполнены обязательные точки: '+req+'.');return}
+ if(!confirm('Завершить маршрут и отправить на сервер?'))return;
+ await sendRound(view.roundKey,'commit');
+}
+
+// ---------------- diagnostics
+function showJson(title,obj){const t=JSON.stringify(obj,(k,v)=>k==='token'||k==='pwd'?'***':(typeof v==='string'&&v.startsWith('data:')&&v.length>200?v.slice(0,60)+'…':v),2);
+ $('dT').textContent=title;$('dX').value=t;try{$('dlg').showModal()}catch(e){$('dlg').setAttribute('open','')}}
+function diag(){
+ const sample=(a,n)=>(a||[]).slice(0,n);
+ const o={app:'GoPlant client',appVersion:APP_VERSION,server:S&&S.server,profileKeys:S&&S.profile&&Object.keys(S.profile),userId:S&&S.userId,groupId:S&&S.groupId,counts:{rounds:(C.rounds||[]).length,forms:(C.forms||[]).length,assets:(C.assets||[]).length,draftrounds:(C.draftrounds||[]).length},
+  rounds:sample(C.rounds,3),forms:sample(C.forms,3),assets:sample(C.assets,3),draftrounds:sample(C.draftrounds,2),assetSettings:C.assetSettings,localWork:Object.values(W).slice(0,2)};
+ const txt=JSON.stringify(o,(k,v)=>k==='token'||k==='pwd'?'***':(typeof v==='string'&&v.startsWith('data:')&&v.length>200?v.slice(0,60)+'…':v),1);
+ const name='goplant_diag_'+new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')+'.json';
+ try{if(navigator.canShare&&navigator.canShare({files:[new File([txt],name,{type:'application/json'})]})){navigator.share({files:[new File([txt],name,{type:'application/json'})],title:name}).catch(()=>showJson(name,o));return}}catch(e){}
+ try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download=name;document.body.appendChild(a);a.click();a.remove()}catch(e){}
+ $('dT').textContent=name;$('dX').value=txt;try{$('dlg').showModal()}catch(e){$('dlg').setAttribute('open','')}
+}
+
+// ---------------- wiring
+$('gSrv').value=LS.get('gp_server','https://weir.goplant.mobi');$('gUser').value=LS.get('gp_login','');
+$('gDry').checked=LS.get('gp_dry',true);$('gDry').onchange=()=>LS.set('gp_dry',$('gDry').checked);
+$('gLoginB').onclick=login;$('gPwd').addEventListener('keydown',e=>{if(e.key==='Enter')login()});
+$('gLogoutB').onclick=()=>{if(confirm('Выйти из GoPlant? Начатые маршруты на телефоне сохранятся.'))logout()};
+$('gSyncB').onclick=syncAll;
+for(const b of document.querySelectorAll('.gT'))b.onclick=()=>{view.tab=b.dataset.g;renderAll()};
+$('gFind').oninput=renderAll;
+$('gBackList').onclick=openList;
+$('gBackRound').onclick=()=>{if(view.standalone){view.form=null;openList();return}if(confirm('Выйти из формы без сохранения ответов?')){view.form=null;openRound(view.roundKey)}};
+$('gFDraftB').onclick=()=>finishForm(false);
+$('gFDoneB').onclick=()=>finishForm(true);
+$('gRDraftB').onclick=()=>sendRound(view.roundKey,'draft');
+$('gRCommitB').onclick=commitRound;
+$('gRDelB').onclick=()=>{if(confirm('Удалить этот маршрут с телефона? На сервере он останется, если уже был отправлен.')){delete W[view.roundKey];saveWork();openList()}};
+$('gDiagB').onclick=diag;
+if(S&&S.token)showMain();else showLogin();
+}
+
+</script>
+</body>
+</html>
