@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>GoPlant + SKF</title>
-<meta name="claude:search" content="Веб-приложение для чтения беспроводных датчиков вибрации SKF QuickCollect по Bluetooth с телефона. Подключение к датчику, живые значения скорости, огибающей и температуры, замер со спектрами и экспорт в CSV. Похоже на мобильный виброанализатор.">
+<meta name="claude:search" content="Мобильный клиент обходов GoPlant со встроенным ридером датчика вибрации SKF QuickCollect. Вход, маршруты, формы осмотра, замеры скорости, огибающей и температуры, отправка обхода на сервер.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#1240e0">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -205,7 +205,7 @@ label{font-size:13px;color:var(--mut)}
 </section>
 <p style="font-size:13px;color:var(--mut);margin:0">Версия 1.0. Поддерживаются CMDT 392 (QuickCollect) и CMDT 390/391. Данные хранятся только на этом телефоне.</p>
 </div>
-<p style="font-size:13px;color:var(--mut);margin:0">GoPlant-клиент 0.1: вход, маршруты, формы, отправка. Работает с сервером GoPlant под вашим логином.</p>
+<p style="font-size:13px;color:var(--mut);margin:0">GoPlant-клиент 0.2: вход, маршруты, формы, замеры вибрации, отправка. Работает с сервером GoPlant под вашим логином.</p>
 </main>
 
 <dialog id="dlg"><h2 id="dT">Файл</h2><p style="font-size:14px;margin:0 0 8px">Если файл не скачался, скопируйте текст и вставьте в Заметки или письмо.</p><textarea id="dX" readonly></textarea><div class="row" style="margin-top:8px"><button id="dCopy">Копировать</button><button id="dClose" class="sec">Закрыть</button></div></dialog>
@@ -539,7 +539,7 @@ if(!navigator.bluetooth)$('nobt').classList.remove('hidden');
 L('Запуск. Bluetooth API: '+(navigator.bluetooth?'есть':'нет')+'. '+navigator.userAgent);
 renderHist();paintTiles();ui();
 window.addEventListener('pagehide',()=>{try{if(ready){userDisconnect=true;dev.gatt.disconnect()}}catch(e){}});
-window.QC={get cur(){return cur},get ready(){return ready||demo},get last(){return lastSnap}};
+window.QC={get cur(){return cur},get ready(){return ready||demo},get last(){return lastSnap},get info(){return info}};
 }
 </script>
 <script>
@@ -561,12 +561,12 @@ const pick=(o,...ks)=>{if(!o)return undefined;for(const k of ks){if(o[k]!=null&&
 let S=LS.get('gp_session',null);           // {server,token,groupId,userId,name,login}
 let C=LS.get('gp_cache',{});               // {rounds:[],forms:[],assets:[],draftrounds:[],at}
 let W=LS.get('gp_work',{});                // local rounds in progress, by local key
-let view={tab:'rounds',roundKey:null,elIdx:null,form:null};
+let view={tab:'rounds',roundKey:null,elIdx:null,draft:null};
 if(!localStorage.getItem('gp_uuid'))localStorage.setItem('gp_uuid',(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random()).toUpperCase());
 
 function gMsg(s){$('gMsg').textContent=s||''}
 function gPg(p){$('gPg').style.width=Math.max(0,Math.min(100,p))+'%'}
-function saveWork(){LS.set('gp_work',W)}
+function saveWork(){const slim={};for(const k in W){const w=W[k];const r=Object.assign({},w.round,{variants:(w.round.variants||[]).map(v=>Object.assign({},v,{elements:(v.elements||[]).map(e=>Object.assign({},e,{form:e.form&&e.form.responses?null:e.form}))}))});slim[k]=Object.assign({},w,{round:r})}LS.set('gp_work',slim)}
 
 // ---- time format used by the app: timeZoneService.getUTC() -> 'yyyy/MM/dd hh:mm:ss a' of UTC clock
 function utcNow(){const d=new Date(),p=n=>String(n).padStart(2,'0');let h=d.getUTCHours();const a=h<12?'AM':'PM';h=h%12;if(h===0)h=12;
@@ -651,35 +651,29 @@ async function syncAll(){
  finally{$('gSyncB').disabled=false;setTimeout(()=>gPg(0),800);renderAll()}
 }
 
-// ---------------- lookups
-const roundId=r=>pick(r,'roundId','RoundId','ID');
-const roundName=r=>pick(r,'roundName','RoundName','name')||('Маршрут '+roundId(r));
-const formId=f=>pick(f,'formDefinitionID','formDefinitionId','FormDefinitionID','ID');
-const formName=f=>pick(f,'formName','FormName','name')||(f.forms&&f.forms[0]&&pick(f.forms[0],'formName','name'))||('Форма '+formId(f));
-const assetId=a=>pick(a,'ID','id','assetId','AssetId');
-const assetName=a=>pick(a,'tag','Tag','assetTag','name','assetName','description')||('Оборудование '+assetId(a));
+// ---------------- lookups (shapes as returned by sync v3 on weir.goplant.mobi)
+const roundId=r=>pick(r,'roundId','ID');
+const roundName=r=>pick(r,'roundName','name')||('Маршрут '+roundId(r));
+const fmeta=f=>(f&&f.formMetaData)||f||{};
+const formId=f=>pick(fmeta(f),'formDefinitionID','formDefinitionId','ID');
+const formName=f=>pick(fmeta(f),'formName','name')||('Форма '+formId(f));
+const assetId=a=>pick(a,'ID','id');
+const assetName=a=>pick(a,'tag','assetName','description')||('Оборудование '+assetId(a));
 function byId(list,fn,id){if(id==null)return null;return (list||[]).find(x=>String(fn(x))===String(id))||null}
+// form.js getFormId(): form element -> elementId, asset element -> associatedId
+const elFormId=el=>el.elementType==='form'?el.elementId:pick(el,'actualFormID','associatedId');
+const elAssetId=el=>el.elementType==='form'?0:pick(el,'actualAssetID','elementId');
 function elName(el){
- const n=pick(el,'elementName','name','formName','tag','assetTag','description');if(n)return n;
+ const n=pick(el,'elementName');if(n)return n;
  if(el.elementType==='form'){const f=byId(C.forms,formId,el.elementId);return f?formName(f):'Форма '+el.elementId}
- const a=byId(C.assets,assetId,el.associatedId);return a?assetName(a):'Элемент '+(el.elementId??el.Id);
+ const a=byId(C.assets,assetId,elAssetId(el));return a?assetName(a):'Точка '+el.Id;
 }
-function formForElement(el){
- if(el.form)return el.form;
- let id=null;
- if(el.elementType==='form')id=el.elementId;
- id=id??pick(el,'formDefinitionID','formDefinitionId','formId','FormId');
- if(id==null&&el.elementType!=='form'){const a=byId(C.assets,assetId,el.associatedId);if(a)id=pick(a,'formDefinitionID','formId','publishedFormId')??(Array.isArray(a.forms)&&a.forms[0]&&formId(a.forms[0]));if(id==null)id=el.elementId}
- const f=byId(C.forms,formId,id);
- return f?clone(f):null;
-}
-function pagesOf(f){if(!f)return[];if(Array.isArray(f.forms)&&f.forms[0]&&Array.isArray(f.forms[0].pages))return f.forms[0].pages;if(Array.isArray(f.pages))return f.pages;return[]}
 const ST_TXT={0:'не начат',3:'удалён',4:'пропущен',7:'черновик',8:'готов',11:'в работе'};
 
 // ---------------- rendering: list
 function showLogin(){$('gpLogin').classList.remove('hidden');for(const id of['gpMain','gpList','gpRound','gpForm'])$(id).classList.add('hidden')}
 function showMain(){$('gpLogin').classList.add('hidden');$('gpMain').classList.remove('hidden');$('gWho').textContent=(S.name||S.login)+' · '+S.server.replace(/^https?:\/\//,'');openList()}
-function openList(){view.roundKey=null;view.form=null;$('gpList').classList.remove('hidden');$('gpRound').classList.add('hidden');$('gpForm').classList.add('hidden');renderAll()}
+function openList(){view.roundKey=null;view.draft=null;$('gpList').classList.remove('hidden');$('gpRound').classList.add('hidden');$('gpForm').classList.add('hidden');renderAll()}
 function renderAll(){
  $('gSyncInfo').textContent=C.at?'Обновлено '+new Date(C.at).toLocaleString('ru-RU'):'Данные ещё не загружены';
  for(const b of document.querySelectorAll('.gT'))b.classList.toggle('on',b.dataset.g===view.tab);
@@ -690,36 +684,31 @@ function renderAll(){
   const rs=(C.rounds||[]).filter(r=>match(roundName(r)));
   if(!rs.length)box.innerHTML='<div class="cap">Маршрутов нет. Нажмите «Обновить с сервера».</div>';
   for(const r of rs){const vs=r.variants||[];
-   if(vs.length<=1)item(roundName(r),(vs[0]?((vs[0].elements||[]).length+' точек'):''),()=>startRound(r,vs[0]));
-   else for(const v of vs)item(roundName(r)+' · '+(v.variantName||v.variantId),(v.elements||[]).length+' точек',()=>startRound(r,v));}
+   for(const v of vs)item(roundName(r)+(vs.length>1?' · '+(v.variantName||v.variantId):''),(v.elements||[]).length+' точек',()=>startRound(r,v));}
  }else if(view.tab==='drafts'){
-  const local=Object.entries(W);
-  for(const [k,w] of local){if(!match(w.round.roundName))continue;const els=w.round.variants[0].elements||[];const done=els.filter(e=>e.statusId===8).length;
+  for(const [k,w] of Object.entries(W)){if(!match(w.round.draftName))continue;const els=w.round.variants[0].elements||[];const done=els.filter(e=>e.statusId===8).length;
    item((w.round.draftName||roundName(w.round)),'На этом телефоне · выполнено '+done+' из '+els.length+(w.unsent?' · есть неотправленное':''),()=>openRound(k))}
   for(const d of (C.draftrounds||[])){if(Object.values(W).some(w=>String(w.round.draftRoundId)===String(d.draftRoundId)))continue;if(!match(pick(d,'draftName','roundName')))continue;
-   item(pick(d,'draftName','roundName')||'Черновик '+d.draftRoundId,'На сервере · '+(ST_TXT[d.statusId]||('статус '+d.statusId))+(d.savedByFullName?' · '+d.savedByFullName:''),()=>resumeServerDraft(d))}
+   const b=pick(d,'draftName','roundName')||'Черновик '+d.draftRoundId;item(b,'На сервере · '+(ST_TXT[d.statusId]||('статус '+d.statusId))+(d.savedByFullName?' · '+d.savedByFullName:'')+' · продолжить можно в официальном приложении',()=>{})}
   if(!box.children.length)box.innerHTML='<div class="cap">Начатых маршрутов нет.</div>';
  }else{
   const fs=(C.forms||[]).filter(f=>match(formName(f)));
-  for(const f of fs)item(formName(f),'ID '+formId(f),()=>openStandaloneForm(f));
+  for(const f of fs)item(formName(f),'Просмотр формы, без отправки',()=>openPreview(f));
   if(!fs.length)box.innerHTML='<div class="cap">Форм нет.</div>';
  }
 }
 
 // ---------------- rounds (round.js setRoundData / main.js doSaveDraft)
 function startRound(r,v){
- if(!v){alert('У маршрута нет вариантов (variants).');return}
- const existing=Object.entries(W).find(([k,w])=>String(roundId(w.round))===String(roundId(r))&&String(w.round.variantId)===String(v.variantId)&&w.round.statusId!==8);
+ const existing=Object.entries(W).find(([k,w])=>String(roundId(w.round))===String(roundId(r))&&String(w.round.variantId)===String(v.variantId));
  if(existing&&confirm('Этот маршрут уже начат на телефоне. Продолжить его?\n(Отмена = начать заново)'))return openRound(existing[0]);
- const round=clone(r);round.variants=[clone(v)];
- const t=utcNow();
+ const round=clone(r);round.variants=[clone(v)];const t=utcNow();
  Object.assign(round,{isNew:true,draftName:roundName(r)+' '+new Date().toLocaleString('ru-RU'),variantId:v.variantId,origin:'element',startDate:t,createdBy:S.userId,updateBy:S.userId,draftRoundId:instanceId(),statusId:7});
  for(const el of round.variants[0].elements||[]){if(el.statusId==null)el.statusId=0;if(el.form==null&&el.statusId===0){el.createdBy=S.userId;el.createdDate=t}}
- const key='r'+Date.now();W[key]={round,unsent:true,created:Date.now()};saveWork();openRound(key);
+ const key='r'+Date.now();W[key]={round,drafts:{},unsent:true,created:Date.now()};saveWork();openRound(key);
 }
-function resumeServerDraft(d){const key='r'+Date.now();W[key]={round:clone(d),unsent:false,created:Date.now()};saveWork();openRound(key)}
 function openRound(key){
- view.roundKey=key;view.form=null;const w=W[key];if(!w)return openList();
+ view.roundKey=key;view.draft=null;const w=W[key];if(!w)return openList();
  $('gpList').classList.add('hidden');$('gpForm').classList.add('hidden');$('gpRound').classList.remove('hidden');
  $('gRName').textContent=w.round.draftName||roundName(w.round);
  const els=w.round.variants[0].elements||[];const done=els.filter(e=>e.statusId===8||e.statusId===4).length;
@@ -727,83 +716,182 @@ function openRound(key){
  const box=$('gEls');box.textContent='';
  els.forEach((el,i)=>{const b=document.createElement('button');b.className='sec';b.style.cssText='text-align:left;display:flex;gap:10px;align-items:center;width:100%';
   const st=el.statusId===8?'✅':el.statusId===4?'⏭':el.statusId===7?'📝':'⬜';
-  b.innerHTML='<span style="font-size:20px">'+st+'</span><span style="flex:1"><b>'+esc(elName(el))+'</b>'+(el.elementRequired?' <span style="color:var(--crit)">*</span>':'')+'<div style="font-size:13px;color:var(--mut);font-weight:400">'+esc(ST_TXT[el.statusId]||'')+'</div></span>';
+  b.innerHTML='<span style="font-size:20px">'+st+'</span><span style="flex:1"><b>'+esc(elName(el))+'</b>'+(el.elementRequired?' <span style="color:var(--crit)">*</span>':'')+'<div style="font-size:13px;color:var(--mut);font-weight:400">'+esc([el.elementDescription,ST_TXT[el.statusId]].filter(Boolean).join(' · '))+'</div></span>';
   b.onclick=()=>openElement(i);box.appendChild(b)});
 }
+// forms.get(): new draft object around the form definition
+function newDraft(formRec,assetID){
+ const f=clone(formRec);for(const p of f.pages||[])for(const s of p.steps||[])if(s.answer==null)s.answer={};
+ return{isNew:true,forms:[f],assetID:String(assetID||0),created:utcNow(),draftID:instanceId(),formDefinitionID:formId(formRec),name:formName(formRec),responses:[],selectedAsset:null,selectedAssetID:Number(assetID)||0};
+}
 function openElement(i){
- const w=W[view.roundKey];const el=w.round.variants[0].elements[i];
- const f=formForElement(el);
- if(!f){alert('Не нашёл форму для этой точки в загруженных данных. Нажмите «Данные для разработчика» и пришлите файл, я поправлю.');return}
- view.elIdx=i;view.form=f;view.standalone=false;
- if(!f.__start)f.__start=utcNow();
- renderForm(elName(el));
+ const w=W[view.roundKey];const el=w.round.variants[0].elements[i];w.drafts=w.drafts||{};
+ const f=byId(C.forms,formId,elFormId(el));
+ if(!f){alert('Форма '+elFormId(el)+' не найдена в загруженных данных. Нажмите «Обновить с сервера».');return}
+ const d=newDraft(f,elAssetId(el));const saved=w.drafts[el.Id];
+ if(saved){d.draftID=saved.draftID;d.created=saved.created||d.created;d.__start=saved.start;for(const [,s] of stepsOf(d))if(saved.answers[s.ID])s.answer=saved.answers[s.ID]}else d.__start=utcNow();
+ view.elIdx=i;view.draft=d;view.preview=false;
+ preparePulse(d,byId(C.assets,assetId,elAssetId(el)));
+ renderForm(elName(el)+(el.elementDescription?' · '+el.elementDescription:''));
 }
-function openStandaloneForm(f){view.roundKey=null;view.elIdx=null;view.form=clone(f);view.standalone=true;view.form.__start=utcNow();
- $('gpList').classList.add('hidden');renderForm(formName(f))}
+function openPreview(f){view.roundKey=null;view.elIdx=null;view.preview=true;view.draft=newDraft(f,0);preparePulse(view.draft,null);$('gpList').classList.add('hidden');renderForm(formName(f)+' (просмотр)')}
 
-// ---------------- form runner
-function stepText(s){return pick(s,'questionText','text','stepText','name')||''}
-function isHidden(s){return s.hiddenFromAllEyes===true||s.visible===false}
-function setAnswer(s,value,hidden){s.answer=s.answer||{};s.answer.value=value;if(hidden!==undefined)s.answer.hiddenValue=hidden;
- const t=utcNow();s.answer.answerTime=t;if(s.answer.created==null||s.answer.created===''){s.answer.created=t;s.answer.createdBy=S.userId}}
-function pulseKind(s){
- const k=(s.pulseAnswerProperty||'')+' '+JSON.stringify(s.stepCharacteristicMap||s.stepCharacteristicMapV2||'')+' '+stepText(s);
- if(/Status/i.test(s.pulseAnswerProperty||''))return null;
- if(/Velocity|скорост|mm\/s|мм\/с/i.test(k))return'vel';
- if(/Acceleration|envelope|огибающ|\bgE\b/i.test(k))return'ge';
- if(/Temperature|температур|°C/i.test(k))return'temp';
- return null;
-}
-function renderForm(title){
- $('gpRound').classList.add('hidden');$('gpForm').classList.remove('hidden');
- $('gFName').textContent=title;
- const f=view.form;const pages=pagesOf(f);const box=$('gSteps');box.textContent='';
- if(!pages.length){box.innerHTML='<div class="cap">В форме не найдено страниц. Пришлите «Данные для разработчика».</div>'}
- let n=0;
- for(const p of pages){
-  if(pages.length>1||p.name){const h=document.createElement('h2');h.textContent=p.name||p.title||'';h.style.marginTop='8px';box.appendChild(h)}
-  for(const s of (p.steps||[])){if(isHidden(s))continue;n++;box.appendChild(stepEl(s))}
+// ---------------- form model helpers
+const stepsOf=d=>{const out=[];for(const p of (d.forms[0].pages||[]))for(const s of (p.steps||[]))out.push([p,s]);return out};
+function stepText(s){return s.questionText||''}
+function attrs(s){if(s.__attr)return s.__attr;const m={};for(const a of s.stepAttributes||[]){const def=a.stepCharacteristic&&a.stepCharacteristic.definition;if(def)m[def]=a.value}s.__attr=m;return m}
+function pulseProp(s){const m=attrs(s);for(const k in m){if(/^(MachineIsOperating|MachineOperatingSpeed|ChooseReasonForSkipping|EnterReasonForSkipping|PulseMeasurementPoint\d|MeasurementPoint\d)/.test(k))return k}return null}
+function setAnswer(s,value){s.answer=s.answer||{};s.answer.value=value;
+ const t=utcNow();s.answer.answerTime=t;if(s.answer.created==null||s.answer.created===''){s.answer.created=t;s.answer.createdBy=S&&S.userId}}
+const isEmpty=v=>v==null||v===''||(Array.isArray(v)&&!v.length);
+
+// forms.populateVibrationAndTemperatureSteps(): enable measurement points from the asset's bearings
+function preparePulse(d,asset){
+ const bearings=((asset&&asset.reliability&&asset.reliability.assetPulseBearings)||[]).slice().sort((a,b)=>a.bearingNumber-b.bearingNumber);
+ const ok=bearings.some(b=>b.selected===true)&&!bearings.some(b=>!b.collectionPoints||!b.collectionPoints.length);
+ let parent=null;
+ for(const [,s] of stepsOf(d)){
+  if(s.type==='previous')s.required=false;
+  if(s.answerType==='Vibration and Temperature'||s.type==='vibrationandtemperature'){parent=s;s.__children=[];continue}
+  const prop=pulseProp(s);if(!prop||!parent)continue;
+  s.__prop=prop;s.__parent=parent.ID;parent.__children.push(s.ID);
+  const m=attrs(s);const bi=Number(m.BearingIndex||1)-1;const ori=m.BearingReadingOrientation||'';const desig=(bi+1)+ori;
+  if(!ok){s.__off=true;if(prop==='MachineIsOperating'){s.options=['Skip Measurement'];s.__default='Skip Measurement';s.__off=false}
+   if(prop==='ChooseReasonForSkippingMachine'){s.options=['Other'];s.__default='Other';s.__off=false}
+   if(prop==='EnterReasonForSkippingMachine'){s.__default='Vibration and Temperature is not configured.';s.__off=false}
+   continue}
+  const b=bearings[bi];
+  const cp=b&&(b.collectionPoints||[]).find(c=>c.collectionPointDesignation===desig);
+  const enabled=!!(b&&b.selected===true&&cp&&cp.selected===true);
+  if(prop==='MachineOperatingSpeed'){const rp=bearings[0]&&bearings[0].readingParams;if(rp&&rp.maxOperatingSpeed)s.__default=rp.maxOperatingSpeed.current}
+  if(/^PulseMeasurementPoint\dDesignation$/.test(prop)){s.hiddenFromAllEyes=true;if(enabled)s.__default=desig;else s.__off=true}
+  else if(/^(PulseMeasurementPoint\d|MeasurementPoint\d|ChooseReasonForSkippingMeasurementPoint\d|EnterReasonForSkippingMeasurementPoint\d)/.test(prop)){
+   if(!b||!cp||!enabled)s.__off=true;
+   if(/^PulseMeasurementPoint\d$/.test(prop)&&enabled){s.__bearing=b;s.__desig=desig}}
  }
- $('gFInfo').textContent=n+' шагов'+(window.QC?' · датчик: '+(QC.ready?'подключён':'не подключён'):'');
- window.scrollTo(0,0);
 }
-function stepEl(s){
+
+// visibility (form.js processVisibility): Any/All of rules, values compared as text
+function valText(s){const v=s&&s.answer?s.answer.value:null;if(v==null)return'';if(Array.isArray(v))return v.join('|');return String(v)}
+function ruleOk(r,map){
+ const src=map[r.stepID];const v=src&&!src.__hidden?valText(src):'';const rv=r.ruleValue??'';
+ const n=parseFloat(v),rn=parseFloat(rv);
+ switch(String(r.ruleType||'').toUpperCase()){
+  case'EQUAL TO':return v==rv||(v!==''&&!isNaN(n)&&!isNaN(rn)&&n===rn);
+  case'NOT EQUAL TO':return !(v==rv);
+  case'ANSWERED':return v.trim()!=='';
+  case'NOT ANSWERED':return v.trim()==='';
+  case'CONTAINS':return v.indexOf(rv)!==-1;
+  case'DOES NOT CONTAIN':return v.indexOf(rv)===-1;
+  case'GREATER THAN':return v!==''&&n>rn;
+  case'LESS THAN':return v!==''&&n<rn;
+  case'GREATER THAN OR EQUAL TO':return v!==''&&n>=rn;
+  case'LESS THAN OR EQUAL TO':return v!==''&&n<=rn;
+  case'IS BETWEEN':return v!==''&&n>=rn&&n<=parseFloat(r.ruleValue2);
+  case'IS NOT BETWEEN':return v!==''&&(n<rn||n>parseFloat(r.ruleValue2));
+  default:return true}
+}
+function visOk(vis,map){if(!vis||!vis.rules||!vis.rules.length)return true;const all=/All/.test(vis.displayRule||'');
+ const res=vis.rules.map(r=>ruleOk(r,map));const hit=all?res.every(Boolean):res.some(Boolean);return /Hide/i.test(vis.display||'')?!hit:hit}
+function computeVisibility(d){
+ const map={};for(const [,s] of stepsOf(d))map[s.ID]=s;
+ for(let pass=0;pass<6;pass++){let changed=false;
+  for(const p of d.forms[0].pages){const pv=visOk(p.visibility,map);if(p.__hidden!==!pv){p.__hidden=!pv;changed=true}
+   for(const s of p.steps){const h=p.__hidden||s.__off===true||!visOk(s.visibility,map);if(s.__hidden!==h){s.__hidden=h;changed=true}
+    if(!h&&s.__default!=null&&isEmpty(s.answer&&s.answer.value)){setAnswer(s,s.__default);changed=true}}}
+  if(!changed)break}
+ return map;
+}
+
+// ---------------- form runner UI
+function renderForm(title){
+ $('gpRound').classList.add('hidden');$('gpForm').classList.remove('hidden');$('gFName').textContent=title;
+ drawSteps();window.scrollTo(0,0);
+}
+function drawSteps(){
+ const d=view.draft;const map=computeVisibility(d);const box=$('gSteps');const y=window.scrollY;box.textContent='';let n=0;
+ for(const p of d.forms[0].pages){if(p.__hidden)continue;
+  const vis=p.steps.filter(s=>!s.__hidden&&!s.hiddenFromAllEyes&&!(s.__prop&&/^MeasurementPoint\d/.test(s.__prop)));if(!vis.length)continue;
+  const h=document.createElement('h2');h.textContent=p.name||'';h.style.marginTop='8px';box.appendChild(h);
+  for(const s of vis){n++;box.appendChild(stepEl(s,map))}}
+ $('gFInfo').textContent=n+' шагов на экране'+(window.QC?' · датчик: '+(QC.ready?'подключён':'не подключён'):'');
+ window.scrollTo(0,y);
+}
+function onChange(){drawSteps()}
+function stepEl(s,map){
  s.answer=s.answer||{};
  const wrap=document.createElement('div');wrap.style.cssText='background:var(--bg);border-radius:10px;padding:10px';
  const lab=document.createElement('div');lab.style.cssText='font-weight:600;margin-bottom:6px';lab.textContent=stepText(s)+(s.required?' *':'');wrap.appendChild(lab);
  if(s.questionNote){const nt=document.createElement('div');nt.className='cap';nt.textContent=s.questionNote;wrap.appendChild(nt)}
  const type=String(s.type||'').toLowerCase();const v=s.answer.value;
- const inp=(t,extra)=>{const i=document.createElement('input');i.type=t;if(v!=null&&typeof v!=='object')i.value=v;Object.assign(i,extra||{});i.onchange=()=>setAnswer(s,i.value===''?null:(t==='number'?Number(i.value):i.value));wrap.appendChild(i);return i};
- const opts=()=>(s.options||s.lookupOptions||[]).map(o=>typeof o==='object'?(o.text??o.value??o.name):o);
+ const inp=(t,extra)=>{const i=document.createElement('input');i.type=t;if(v!=null&&typeof v!=='object')i.value=v;Object.assign(i,extra||{});i.onchange=()=>{setAnswer(s,i.value===''?null:(t==='number'?Number(i.value):i.value));onChange()};wrap.appendChild(i);return i};
+ const opts=()=>(s.options||[]).map(o=>typeof o==='object'?(o.text??o.value??o.name):o);
  switch(type){
-  case'message':case'instructions':case'document':{lab.style.fontWeight='400';if(s.document&&s.document.name){const d=document.createElement('div');d.className='cap';d.textContent='Документ: '+s.document.name;wrap.appendChild(d)}break}
-  case'number':{const i=inp('number',{step:'any',inputMode:'decimal',placeholder:s.placeholder||''});
-   const pk=pulseKind(s);if(window.QC&&pk){const b=document.createElement('button');b.className='sec';b.style.marginTop='6px';b.textContent='📡 С датчика: '+{vel:'скорость',ge:'огибающая',temp:'температура'}[pk];
-    b.onclick=()=>{const val=QC.cur&&QC.cur[pk];if(val==null){alert('Нет значения с датчика. Подключите датчик и включите Live или сделайте замер на вкладке «Датчик».');return}const r=pk==='temp'?Math.round(val*10)/10:Math.round(val*100)/100;i.value=r;setAnswer(s,r)};wrap.appendChild(b)}
-   if(s.lastValue!=null){const c=document.createElement('div');c.className='cap';c.textContent='Прошлое значение: '+s.lastValue;wrap.appendChild(c)}
-   break}
+  case'vibrationandtemperature':{lab.style.fontWeight='400';lab.innerHTML='<b>Вибрация и температура</b><br>'+esc(stepText(s));break}
+  case'pulsemeasurementpoint':pulseEl(s,wrap,lab,map);break;
+  case'message':case'instructions':case'document':lab.style.fontWeight='400';break;
+  case'number':{inp('number',{step:'any',inputMode:'decimal'});break}
   case'text':case'scancode':case'barcode':case'lookup':case'previous':case'formula':{
-   if((type==='lookup')&&opts().length){selectEl(s,wrap,opts());break}
-   const i=inp('text',{placeholder:s.placeholder||''});if(type==='formula'||type==='previous'||s.disableUserInput){i.readOnly=true;i.placeholder='Заполняется автоматически'}break}
-  case'textarea':{const t=document.createElement('textarea');t.style.height='90px';t.style.fontSize='16px';t.value=v??'';t.onchange=()=>setAnswer(s,t.value||null);wrap.appendChild(t);break}
-  case'dropdown':selectEl(s,wrap,opts());break;
-  case'radio':case'boolean':{const os=opts().length?opts():(type==='boolean'?['Yes','No']:[]);const g=document.createElement('div');g.className='row';
-   for(const o of os){const b=document.createElement('button');b.className=v===o?'':'sec';b.textContent=o;b.onclick=()=>{setAnswer(s,o);for(const x of g.children)x.className=x===b?'':'sec'};g.appendChild(b)}wrap.appendChild(g);break}
-  case'checkbox':{const list=s.optionList||opts().map(t=>({text:t,checked:Array.isArray(v)&&v.includes(t)}));s.optionList=list;
-   for(const o of list){const l=document.createElement('label');l.style.cssText='display:flex;gap:8px;align-items:center;color:var(--ink);font-size:16px;padding:4px 0';const c=document.createElement('input');c.type='checkbox';c.style.cssText='width:auto;min-height:0';c.checked=!!o.checked;
-    c.onchange=()=>{o.checked=c.checked;const vals=list.filter(x=>x.checked).map(x=>x.text);setAnswer(s,vals.length?vals:null)};l.append(c,document.createTextNode(o.text));wrap.appendChild(l)}break}
+   const i=inp('text',{placeholder:s.placeholder||''});if(type==='formula'||type==='previous'||s.disableUserInput){i.readOnly=true}break}
+  case'textarea':{const t=document.createElement('textarea');t.style.height='90px';t.style.fontSize='16px';t.value=v??'';t.onchange=()=>{setAnswer(s,t.value||null);onChange()};wrap.appendChild(t);break}
+  case'dropdown':{const sel=document.createElement('select');sel.innerHTML='<option value=""></option>'+opts().map(o=>'<option'+(o===v?' selected':'')+'>'+esc(o)+'</option>').join('');sel.onchange=()=>{setAnswer(s,sel.value||null);onChange()};wrap.appendChild(sel);break}
+  case'radio':case'boolean':{const os=opts().length?opts():['Yes','No'];const g=document.createElement('div');g.style.cssText='display:grid;gap:6px';
+   for(const o of os){const b=document.createElement('button');b.className=v===o?'':'sec';b.style.textAlign='left';b.textContent=ruOpt(o);b.onclick=()=>{setAnswer(s,o);if(s.__prop==='MachineIsOperating'){const par=map[s.__parent];if(par){par.answer=par.answer||{};par.answer.machineIsOperating=o}}onChange()};g.appendChild(b)}wrap.appendChild(g);break}
+  case'checkbox':{const cur=Array.isArray(v)?v:[];
+   for(const o of opts()){const l=document.createElement('label');l.style.cssText='display:flex;gap:8px;align-items:center;color:var(--ink);font-size:16px;padding:4px 0';const c=document.createElement('input');c.type='checkbox';c.style.cssText='width:auto;min-height:0';c.checked=cur.includes(o);
+    c.onchange=()=>{const vals=opts().filter(x=>x===o?c.checked:(Array.isArray(s.answer.value)&&s.answer.value.includes(x)));setAnswer(s,vals.length?vals:null)};l.append(c,document.createTextNode(o));wrap.appendChild(l)}break}
   case'date':inp('date');break;
   case'time':inp('time');break;
   case'datetime':inp('datetime-local');break;
-  case'location':{const b=document.createElement('button');b.className='sec';b.textContent=v?('📍 '+v):'📍 Взять координаты';b.onclick=()=>navigator.geolocation.getCurrentPosition(p=>{const val=p.coords.latitude.toFixed(6)+','+p.coords.longitude.toFixed(6);setAnswer(s,val);b.textContent='📍 '+val},e=>alert('Нет доступа к геопозиции: '+e.message));wrap.appendChild(b);break}
   case'signature':case'canvas':signEl(s,wrap);break;
-  case'picture':{const i=document.createElement('input');i.type='file';i.accept='image/*';i.capture='environment';const im=document.createElement('img');im.style.cssText='max-width:100%;border-radius:8px;margin-top:6px';if(typeof v==='string'&&v.startsWith('data:'))im.src=v;
-   i.onchange=()=>{const file=i.files[0];if(!file)return;shrinkImage(file,1280).then(d=>{im.src=d;setAnswer(s,d)})};wrap.append(i,im);break}
-  default:{const c=document.createElement('div');c.className='cap';c.textContent='Тип шага «'+type+'» пока вводится как текст';wrap.appendChild(c);inp('text')}
+  case'picture':{const i=document.createElement('input');i.type='file';i.accept='image/*';const im=document.createElement('img');im.style.cssText='max-width:100%;border-radius:8px;margin-top:6px';if(typeof v==='string'&&v.startsWith('data:'))im.src=v;
+   i.onchange=()=>{const file=i.files[0];if(!file)return;shrinkImage(file,1280).then(x=>{im.src=x;setAnswer(s,x)})};wrap.append(i,im);break}
+  default:{const c=document.createElement('div');c.className='cap';c.textContent='Тип шага «'+type+'» вводится как текст';wrap.appendChild(c);inp('text')}
  }
  return wrap;
 }
-function selectEl(s,wrap,os){const sel=document.createElement('select');sel.innerHTML='<option value=""></option>'+os.map(o=>'<option'+(o===s.answer.value?' selected':'')+'>'+esc(o)+'</option>').join('');sel.onchange=()=>setAnswer(s,sel.value||null);wrap.appendChild(sel)}
+const RU={'Yes':'Да','No':'Нет','Skip Measurement':'Пропустить замер','Physical Obstruction':'Нет доступа','Dangerous Area':'Опасная зона','No Suitable Surface':'Нет подходящей поверхности','Sensor Unavailable':'Датчик недоступен','Other':'Другое'};
+const ruOpt=o=>RU[o]?RU[o]+' ('+o+')':o;
+
+// pulse measurement point: values go into the child steps (form.js setPulseStepValues)
+function levelOf(p,val){if(!p||val==null)return'good';const m=p.reverseColors===true?['good','good','warning','critical']:['critical','critical','warning','good'];
+ if(val>p.max&&p.max>0)return m[0];if(val>p.critical)return m[1];if(val>p.warning)return m[2];return m[3]}
+function childrenOf(s,map){const par=map[s.__parent];const idx=(attrs(s).BearingIndex||'1'),ori=attrs(s).BearingReadingOrientation||'';const out={};
+ for(const id of (par&&par.__children)||[]){const c=map[id];if(!c||!c.__prop)continue;const a=attrs(c);if(String(a.BearingIndex||'1')!==String(idx)||(a.BearingReadingOrientation||'')!==ori)continue;
+  const m=c.__prop.match(/^MeasurementPoint\d(Acceleration|Velocity|Temperature)(Status)?$/);if(m)out[m[1]+(m[2]||'')]=c}
+ return out}
+function applyMeasurement(s,map,vel,ge,temp){
+ const rp=(s.__bearing&&s.__bearing.readingParams)||{};const ch=childrenOf(s,map);
+ const vs=levelOf(rp.overallVelocity,vel),gs=levelOf(rp.overallgE,ge),ts=levelOf(rp.overallTemp,temp);
+ const tUnit=(rp.overallTemp&&rp.overallTemp.label)||'℃',vUnit=(rp.overallVelocity&&rp.overallVelocity.label)||'mm/s',gUnit=(rp.overallgE&&rp.overallgE.label)||'gE';
+ setAnswer(s,['collectionPointDesignation:'+s.__desig,'overallTemp:'+temp,'overallTempStatus:'+ts,'overallTempUnit:'+tUnit,'overallVelocity:'+vel,'overallVelocityStatus:'+vs,'overallVelocityUnit:'+vUnit,'overallgE:'+ge,'overallgEStatus:'+gs,'overallgEUnit:'+gUnit].join('|'));
+ const rpm=Object.values(map).find(x=>x.__parent===s.__parent&&x.__prop==='MachineOperatingSpeed');
+ const b=s.__bearing||{};
+ s.answer.parentStepID=s.__parent;
+ s.answer.vibStream={overallTemp:temp,overallVelocity:vel,overallgE:ge,overallTempStatus:ts,overallTempWarning:rp.overallTemp&&rp.overallTemp.warning,overallTempCritical:rp.overallTemp&&rp.overallTemp.critical,
+  velSpectrum:{overall:vel,status:vs,chUnit:vUnit,spectrum:null},geSpectrum:{overall:ge,status:gs,chUnit:gUnit,spectrum:null},overallTempParam:{label:tUnit},
+  assetPulseBearingId:b.assetPulseBearingId,assetPulseReliabilityId:b.assetPulseReliabilityId,bearingNumber:b.bearingNumber,bearingIndex:b.index,selectedCollectionPointId:((b.collectionPoints||[]).find(c=>c.collectionPointDesignation===s.__desig)||{}).assetPulseBearingCollectionPointID,collectionPointDesignation:s.__desig,selectedManufacturerId:b.selectedManufacturerId,
+  currentOperatingSpeed:rpm&&rpm.answer?Number(rpm.answer.value)||null:null,device:window.QC&&QC.ready&&QC.info?{name:QC.info.name,deviceModelNumber:QC.info.model,deviceSerialNumber:QC.info.serial,coreFirmwareRevision:QC.info.firmware,batteryLevel:QC.info.battery}:null,source:'goplant-client'};
+ const put=(k,val)=>{if(ch[k])setAnswer(ch[k],val)};
+ put('Acceleration',ge);put('AccelerationStatus',gs);put('Velocity',vel);put('VelocityStatus',vs);put('Temperature',temp);put('TemperatureStatus',ts);
+}
+function pulseEl(s,wrap,lab,map){
+ lab.textContent='Точка '+(s.__desig||'')+' · '+stepText(s);
+ const v=valText(s);const skipped=v==='Skip Measurement';
+ const parsed={};for(const part of v.split('|')){const i=part.indexOf(':');if(i>0)parsed[part.slice(0,i)]=part.slice(i+1)}
+ const row=document.createElement('div');row.className='grid2';row.style.gridTemplateColumns='repeat(3,minmax(0,1fr))';
+ const mk=(name,key,ph)=>{const d=document.createElement('div');d.innerHTML='<label>'+name+'</label>';const i=document.createElement('input');i.type='number';i.step='any';i.inputMode='decimal';i.placeholder=ph;if(parsed[key]!=null&&parsed[key]!=='null')i.value=parsed[key];d.appendChild(i);row.appendChild(d);return i};
+ const iv=mk('Скорость, мм/с','overallVelocity','мм/с'),ig=mk('Огибающая, gE','overallgE','gE'),it=mk('Темп., °C','overallTemp','°C');
+ wrap.appendChild(row);
+ const save=()=>{const f=x=>x.value===''?null:Number(x.value);const a=f(iv),b=f(ig),c=f(it);if(a==null||b==null||c==null){return}applyMeasurement(s,map,a,b,c);onChange()};
+ for(const i of[iv,ig,it])i.onchange=save;
+ const btns=document.createElement('div');btns.className='row';btns.style.marginTop='6px';
+ if(window.QC){const b=document.createElement('button');b.textContent='📡 Взять с датчика';b.onclick=()=>{const c=QC.cur||{};if(c.vel==null||c.ge==null){alert('Нет значений с датчика. Откройте вкладку «Датчик SKF», подключите датчик и включите Live или сделайте замер.');return}
+   iv.value=Math.round(c.vel*1000)/1000;ig.value=Math.round(c.ge*1000)/1000;it.value=c.temp!=null?Math.round(c.temp*10)/10:'';if(it.value==='')it.focus();save()};btns.appendChild(b)}
+ const sk=document.createElement('button');sk.className=skipped?'':'sec';sk.textContent=skipped?'Замер пропущен (отменить)':'Пропустить точку';
+ sk.onclick=()=>{if(skipped){setAnswer(s,null)}else{setAnswer(s,'Skip Measurement');const ch=childrenOf(s,map);for(const k in ch)ch[k].answer={}}onChange()};btns.appendChild(sk);wrap.appendChild(btns);
+ if(v&&!skipped){const c=document.createElement('div');c.className='cap';c.textContent='Статус: скорость '+(parsed.overallVelocityStatus||'')+', gE '+(parsed.overallgEStatus||'')+', температура '+(parsed.overallTempStatus||'');wrap.appendChild(c)}
+}
 function signEl(s,wrap){const c=document.createElement('canvas');c.style.height='180px';c.style.border='1.5px solid var(--line)';wrap.appendChild(c);
  const ctx=c.getContext('2d');let drawing=false,dirty=false;
  const fit=()=>{const r=c.getBoundingClientRect();c.width=r.width*devicePixelRatio;c.height=r.height*devicePixelRatio;ctx.scale(devicePixelRatio,devicePixelRatio);ctx.lineWidth=2.5;ctx.lineCap='round';ctx.strokeStyle='#000';ctx.fillStyle='#fff';ctx.fillRect(0,0,r.width,r.height);
@@ -816,45 +904,75 @@ function signEl(s,wrap){const c=document.createElement('canvas');c.style.height=
  const b=document.createElement('button');b.className='sec';b.textContent='Очистить подпись';b.style.marginTop='6px';b.onclick=()=>{s.answer.value=null;s.answer.accepted=false;dirty=false;const r=c.getBoundingClientRect();ctx.fillRect(0,0,r.width,r.height)};wrap.appendChild(b)}
 function shrinkImage(file,max){return new Promise(res=>{const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const k=Math.min(1,max/Math.max(im.width,im.height));const cv=document.createElement('canvas');cv.width=im.width*k;cv.height=im.height*k;cv.getContext('2d').drawImage(im,0,0,cv.width,cv.height);res(cv.toDataURL('image/jpeg',.8))};im.src=r.result};r.readAsDataURL(file)})}
 
-function missingRequired(f){const m=[];for(const p of pagesOf(f))for(const s of p.steps||[]){if(isHidden(s)||!s.required)continue;const v=s.answer&&s.answer.value;if(v==null||v===''||(Array.isArray(v)&&!v.length))m.push(stepText(s))}return m}
+function missingRequired(d){computeVisibility(d);const m=[];for(const [,s] of stepsOf(d)){if(s.__hidden||!s.required)continue;if(isEmpty(s.answer&&s.answer.value))m.push(s.__prop&&/^MeasurementPoint/.test(s.__prop)?stepText(s)+' (замер точки)':stepText(s))}return m}
+
+// form.js setValuesForm(): responses[] built from every step answer, forms removed
+function buildElementForm(d,commit,round){
+ computeVisibility(d);
+ const name=round.draftName||d.name;const full=S.name||'';const t=utcNow();const local=localDt(new Date());
+ const responses=[];let visible=0;
+ for(const p of d.forms[0].pages)for(const s of p.steps){
+  const a=clone(s.answer||{});a.stepId=s.ID;a.name=name;a.fullName=full;
+  a.wasPageVisible=!p.__hidden;a.wasStepVisible=a.wasPageVisible&&!s.__hidden;if(a.wasPageVisible&&a.wasStepVisible)visible++;
+  if(!a.wasStepVisible){a.value=null;delete a.vibStream}
+  if(a.value!=null&&a.value!==''){if(s.type==='date')a.value=fmtDate(a.value,false);else if(s.type==='datetime')a.value=fmtDate(a.value,true)}
+  if(!a.answerTime){a.created=t;a.groupId=round.storageGroupId;a.createdBy=S.userId;a.answerTime=t}
+  a.result=Array.isArray(a.value)?clone(a.value):[a.value===undefined?null:a.value];a.value=null;
+  responses.push(a)}
+ const out={};for(const k in d)if(k!=='forms'&&!k.startsWith('__'))out[k]=d[k];
+ Object.assign(out,{formDefinitionID:parseInt(d.formDefinitionID),name,savedByFullName:full,savedOnDatetimeSg:local,operation:commit?'commit':'draft',createdBy:S.userId,variantId:round.variantId,visibleStepCount:visible,responses,roundId:round.roundId});
+ const asset=byId(C.assets,assetId,d.assetID);if(asset)out.assetTag=asset.tag;
+ return out;
+}
+function localDt(d){const p=n=>String(n).padStart(2,'0');let h=d.getHours();const a=h<12?'AM':'PM';h=h%12||12;return d.getFullYear()+'/'+p(d.getMonth()+1)+'/'+p(d.getDate())+' '+p(h)+':'+p(d.getMinutes())+':'+p(d.getSeconds())+' '+a}
+function fmtDate(v,withTime){const d=new Date(v);if(isNaN(d))return v;const p=n=>String(n).padStart(2,'0');let s=d.getFullYear()+'/'+p(d.getMonth()+1)+'/'+p(d.getDate());if(withTime){let h=d.getHours();const a=h<12?'AM':'PM';h=h%12||12;s+=' '+h+':'+p(d.getMinutes())+' '+a}return s}
 
 // commit / draft one element (round.js setRoundData for the current element)
 async function finishForm(commit){
- const f=view.form;
- if(commit){const m=missingRequired(f);if(m.length){alert('Заполните обязательные шаги:\n• '+m.slice(0,10).join('\n• '));return}}
- if(view.standalone){alert('Отдельная форма без маршрута пока только для просмотра. Откройте её через маршрут.');return}
+ const d=view.draft;
+ if(view.preview){alert('Это просмотр формы. Заполнять и отправлять формы нужно через маршрут.');return}
+ if(commit){const m=missingRequired(d);if(m.length){alert('Заполните обязательные шаги ('+m.length+'):\n• '+m.slice(0,12).join('\n• '));return}}
  const w=W[view.roundKey];const el=w.round.variants[0].elements[view.elIdx];const t=utcNow();const status=commit?8:7;
- const start=f.__start;delete f.__start;
- if(el.draftFormId==null||el.draftFormId===''){el.draftFormId=instanceId();el.createdDate=start;el.startDate=start}
- f.draftID=el.draftFormId;f.roundId=w.round.roundId;
+ if(isEmpty(el.draftFormId)||el.draftFormId===0){el.draftFormId=d.draftID;el.createdDate=d.__start||t;el.startDate=d.__start||t}
+ d.draftID=String(el.draftFormId);
  if(commit)el.endDate=t;
- el.createdBy=el.createdBy||S.userId;el.lastUpdate=t;el.updateBy=S.userId;el.statusId=status;el.isNew=false;el.form=f;
- w.round.updateBy=S.userId;w.unsent=true;saveWork();
- view.form=null;openRound(view.roundKey);
+ el.createdBy=el.createdBy||S.userId;el.lastUpdate=t;el.updateBy=S.userId;el.statusId=status;el.isNew=false;
+ el.savedByFullName=S.name||'';el.savedOnDatetimeSg=localDt(new Date());
+ el.form=buildElementForm(d,commit,w.round);
+ const answers={};for(const [,s] of stepsOf(d))if(s.answer&&Object.keys(s.answer).length)answers[s.ID]=s.answer;
+ w.drafts=w.drafts||{};w.drafts[el.Id]={draftID:d.draftID,created:d.created,start:d.__start,answers};
+ w.round.updateBy=S.userId;w.round.operation=el.form.operation;w.round.savedByFullName=S.name||'';w.round.savedOnDatetimeSg=el.savedOnDatetimeSg;
+ w.unsent=true;saveWork();
+ view.draft=null;openRound(view.roundKey);
  await sendRound(view.roundKey,'draft',true);
 }
 
+function rebuildForms(w){for(const el of w.round.variants[0].elements||[]){const sv=w.drafts&&w.drafts[el.Id];if(!sv||(el.statusId!==7&&el.statusId!==8)||(el.form&&el.form.responses))continue;
+ const f=byId(C.forms,formId,elFormId(el));if(!f)continue;const d=newDraft(f,elAssetId(el));d.draftID=sv.draftID;d.created=sv.created||d.created;
+ preparePulse(d,byId(C.assets,assetId,elAssetId(el)));for(const [,s] of stepsOf(d))if(sv.answers[s.ID])s.answer=sv.answers[s.ID];el.form=buildElementForm(d,el.statusId===8,w.round)}}
 async function sendRound(key,operation,quiet){
- const w=W[key];if(!w)return;const r=w.round;
- if(operation==='commit'){r.statusId=8}else if(r.statusId!==8){r.statusId=7}
- r.updateBy=S.userId;
+ const w=W[key];if(!w)return;rebuildForms(w);const r=w.round;
+ if(operation==='commit'){r.statusId=8;r.endDate=utcNow()}else if(r.statusId!==8){r.statusId=7}
+ r.updateBy=S.userId;r.operation=operation;
  const params={storageGroupID:S.groupId,token:S.token,operation};
- if($('gDry').checked){showJson('Пробный режим: ушло бы на /api/svc/draftrounds/save?operation='+operation,r);return}
+ if($('gDry').checked){showJson('Пробный режим. На сервер ушло бы: /api/svc/draftrounds/save?operation='+operation,r);return}
  try{
   gMsg('Отправка…');
   const d=await http('/api/svc/draftrounds/save',{params,body:r});
-  if(d&&d.form&&typeof d.form==='object'){w.round=d.form}
-  else if(d&&d.form==='roundIsNull')throw new GpError('Сервер ответил roundIsNull: маршрут не найден.');
-  w.round.isNew=false;w.unsent=false;w.lastSent=Date.now();w.lastResp=d&&typeof d==='object'?Object.fromEntries(Object.entries(d).filter(([k])=>k!=='form')):d;saveWork();
-  gMsg(operation==='commit'?'Маршрут завершён и отправлен.':'Сохранено на сервере.');
-  if(operation==='commit'){delete W[key];saveWork();alert('Маршрут отправлен на сервер.');openList()}else if(view.roundKey===key&&!view.form)openRound(key);
- }catch(e){gMsg('Не отправлено: '+e.message+' Данные сохранены на телефоне.');if(!quiet)alert('Не отправлено: '+e.message+'\nДанные остались на телефоне, можно отправить позже.');if(view.roundKey===key&&!view.form)openRound(key)}
+  if(d&&d.form==='roundIsNull')throw new GpError('Сервер ответил roundIsNull: маршрут не найден.');
+  if(d&&d.form&&typeof d.form==='object'){const keepForms=r.variants[0].elements.map(e=>e.form);w.round=d.form;
+   (w.round.variants&&w.round.variants[0]&&w.round.variants[0].elements||[]).forEach((e,i)=>{if(e.form==null&&keepForms[i])e.form=keepForms[i]})}
+  w.round.isNew=false;w.unsent=false;w.lastSent=Date.now();saveWork();
+  gMsg(operation==='commit'?'Маршрут завершён и отправлен.':'Сохранено на сервере как черновик.');
+  if(operation==='commit'){delete W[key];saveWork();alert('Маршрут отправлен на сервер.');openList()}else if(view.roundKey===key&&!view.draft)openRound(key);
+ }catch(e){gMsg('Не отправлено: '+e.message+' Данные сохранены на телефоне.');if(!quiet)alert('Не отправлено: '+e.message+'\nДанные остались на телефоне, можно отправить позже.');if(view.roundKey===key&&!view.draft)openRound(key)}
 }
 async function commitRound(){
  const w=W[view.roundKey];const els=w.round.variants[0].elements||[];
  const drafts=els.filter(e=>e.statusId===7).length;if(drafts){alert('Есть точки в черновике ('+drafts+'). Завершите их перед отправкой.');return}
  const req=els.filter(e=>e.elementRequired&&(e.statusId===0||e.statusId===7)).length;if(req){alert('Не выполнены обязательные точки: '+req+'.');return}
- if(!confirm('Завершить маршрут и отправить на сервер?'))return;
+ const done=els.filter(e=>e.statusId===8).length;
+ if(!confirm('Завершить маршрут и отправить на сервер?\nВыполнено точек: '+done+' из '+els.length))return;
  await sendRound(view.roundKey,'commit');
 }
 
@@ -881,7 +999,7 @@ $('gSyncB').onclick=syncAll;
 for(const b of document.querySelectorAll('.gT'))b.onclick=()=>{view.tab=b.dataset.g;renderAll()};
 $('gFind').oninput=renderAll;
 $('gBackList').onclick=openList;
-$('gBackRound').onclick=()=>{if(view.standalone){view.form=null;openList();return}if(confirm('Выйти из формы без сохранения ответов?')){view.form=null;openRound(view.roundKey)}};
+$('gBackRound').onclick=()=>{if(view.preview){view.draft=null;openList();return}if(confirm('Выйти из формы? Несохранённые ответы пропадут. Чтобы сохранить, нажмите «Сохранить как черновик».')){view.draft=null;openRound(view.roundKey)}};
 $('gFDraftB').onclick=()=>finishForm(false);
 $('gFDoneB').onclick=()=>finishForm(true);
 $('gRDraftB').onclick=()=>sendRound(view.roundKey,'draft');
