@@ -125,6 +125,7 @@ label{font-size:13px;color:var(--mut)}
 
 <section>
  <div class="row">
+  <button class="sec" id="gSitesB">Проверить площадки</button>
   <button class="sec" id="gDiagB">Данные для разработчика</button>
   <label style="display:flex;gap:6px;align-items:center;color:var(--ink);flex:1 1 200px"><input type="checkbox" id="gDry" style="width:auto;min-height:0"> Пробный режим: ничего не отправлять, показывать, что ушло бы</label>
  </div>
@@ -976,13 +977,50 @@ async function commitRound(){
  await sendRound(view.roundKey,'commit');
 }
 
+
+// ---------------- sites check (read-only): storage groups + drive type per pump
+async function httpGet(path,params){const base=S.server.replace(/\/+$/,'');const q=new URLSearchParams(Object.assign({token:S.token,storageGroupId:S.groupId,webAppVersion:APP_VERSION},params||{}));
+ const r=await fetch(base+path+'?'+q);const t=await r.text();let d=null;try{d=JSON.parse(t)}catch(e){}if(!r.ok)throw new GpError('HTTP '+r.status+': '+t.slice(0,200),r.status);return d??t}
+function collectGroups(x,out,depth){if(depth>6||x==null)return;if(Array.isArray(x)){for(const y of x)collectGroups(y,out,depth+1);return}
+ if(typeof x==='object'){const id=pick(x,'storageGroupId','StorageGroupId','storageGroupID','ID','id','groupId');const nm=pick(x,'name','Name','groupName','storageGroupName','text','title');
+  if(id!=null&&nm!=null&&!out.some(g=>String(g.id)===String(id)))out.push({id,name:nm});for(const k in x)if(x[k]&&typeof x[k]==='object')collectGroups(x[k],out,depth+1)}}
+function driveTypes(forms,assets){
+ const res={};const stepQ={};
+ for(const f of forms)for(const p of f.pages||[])for(const st of p.steps||[])stepQ[st.ID]=st.questionText||'';
+ const capable=forms.filter(f=>(f.pages||[]).some(p=>(p.steps||[]).some(st=>/gearbox|v-belt|редуктор|ремен|ремён/i.test(st.questionText||''))));
+ const tagsBy={};for(const f of capable)for(const t of (fmeta(f).externalTags||[])){(tagsBy[t.assetId]=tagsBy[t.assetId]||new Set()).add(stepQ[t.stepId]||'')}
+ for(const a of assets){const qs=[...(tagsBy[a.ID]||[])].join(' | ');
+  const bear=((a.reliability&&a.reliability.assetPulseBearings)||[]).filter(b=>b.selected).map(b=>(b.collectionPoints||[]).filter(c=>c.selected).map(c=>c.collectionPointDesignation).join('+')).join(',');
+  let byTag=!qs?'не определить':/gearbox|редуктор/i.test(qs)?'редуктор':/v-belt|ремен|ремён/i.test(qs)?'клиноремённый':'прямой';
+  res[a.ID]={tag:a.tag,desc:a.description,type:a.type,cls:a['class'],assetType:a.selectedAssetType&&a.selectedAssetType.assetName,points:bear,byTag}}
+ return res}
+async function checkSites(){
+ const out={at:new Date().toISOString(),homeGroup:S.profile&&S.profile.homeGroupId,currentGroup:S.groupId,groupsRaw:null,groups:[],sites:{}};
+ gMsg('Проверка площадок…');
+ try{out.groupsRaw=await httpGet('/api/svc/usersettings/GetStorageGroups',{})}catch(e){out.groupsError=e.message}
+ collectGroups(out.groupsRaw,out.groups,0);
+ if(!out.groups.some(g=>String(g.id)===String(S.groupId)))out.groups.unshift({id:S.groupId,name:'(текущая)'});
+ const keep=S.groupId;let i=0;
+ for(const g of out.groups){i++;gMsg('Площадка '+i+' из '+out.groups.length+': '+g.name+'…');gPg(i/out.groups.length*100);
+  try{S.groupId=g.id;const a=await syncDomain('assets'),f=await syncDomain('forms'),r=await syncDomain('rounds');
+   const dt=driveTypes(f.data||[],a.data||[]);const cnt={};for(const k in dt)cnt[dt[k].byTag]=(cnt[dt[k].byTag]||0)+1;
+   out.sites[g.id]={name:g.name,assets:(a.data||[]).length,forms:(f.data||[]).map(x=>formName(x)),rounds:(r.data||[]).map(x=>roundName(x)),counts:cnt,pumps:dt}}
+  catch(e){out.sites[g.id]={name:g.name,error:e.status===401?'нет доступа (сервер ответил 401)':e.message}}}
+ S.groupId=keep;gPg(0);
+ const lines=[];for(const id in out.sites){const x=out.sites[id];lines.push('• '+x.name+' (группа '+id+'): '+(x.error?('ошибка: '+x.error):(x.assets+' ед. оборудования, маршруты: '+(x.rounds.join(', ')||'нет')+'. Типы: '+Object.entries(x.counts).map(([k,v])=>k+' '+v).join(', '))))}
+ gMsg('Готово. Нажмите «Данные для разработчика», чтобы прислать результат.');
+ LS.set('gp_sites',out);
+ const txt=lines.join('\n')+(out.groupsError?'\nСписок площадок: '+out.groupsError:'');
+ $('dT').textContent='Площадки';$('dX').value=txt+'\n\n'+JSON.stringify(out,null,1).slice(0,200000);try{$('dlg').showModal()}catch(e){$('dlg').setAttribute('open','')}
+}
+
 // ---------------- diagnostics
 function showJson(title,obj){const t=JSON.stringify(obj,(k,v)=>k==='token'||k==='pwd'?'***':(typeof v==='string'&&v.startsWith('data:')&&v.length>200?v.slice(0,60)+'…':v),2);
  $('dT').textContent=title;$('dX').value=t;try{$('dlg').showModal()}catch(e){$('dlg').setAttribute('open','')}}
 function diag(){
  const sample=(a,n)=>(a||[]).slice(0,n);
  const o={app:'GoPlant client',appVersion:APP_VERSION,server:S&&S.server,profileKeys:S&&S.profile&&Object.keys(S.profile),userId:S&&S.userId,groupId:S&&S.groupId,counts:{rounds:(C.rounds||[]).length,forms:(C.forms||[]).length,assets:(C.assets||[]).length,draftrounds:(C.draftrounds||[]).length},
-  rounds:sample(C.rounds,3),forms:sample(C.forms,3),assets:sample(C.assets,3),draftrounds:sample(C.draftrounds,2),assetSettings:C.assetSettings,localWork:Object.values(W).slice(0,2)};
+  sites:LS.get('gp_sites',null),rounds:sample(C.rounds,3),forms:sample(C.forms,3),assets:sample(C.assets,3),draftrounds:sample(C.draftrounds,2),assetSettings:C.assetSettings,localWork:Object.values(W).slice(0,2)};
  const txt=JSON.stringify(o,(k,v)=>k==='token'||k==='pwd'?'***':(typeof v==='string'&&v.startsWith('data:')&&v.length>200?v.slice(0,60)+'…':v),1);
  const name='goplant_diag_'+new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')+'.json';
  try{if(navigator.canShare&&navigator.canShare({files:[new File([txt],name,{type:'application/json'})]})){navigator.share({files:[new File([txt],name,{type:'application/json'})],title:name}).catch(()=>showJson(name,o));return}}catch(e){}
@@ -1005,7 +1043,7 @@ $('gFDoneB').onclick=()=>finishForm(true);
 $('gRDraftB').onclick=()=>sendRound(view.roundKey,'draft');
 $('gRCommitB').onclick=commitRound;
 $('gRDelB').onclick=()=>{if(confirm('Удалить этот маршрут с телефона? На сервере он останется, если уже был отправлен.')){delete W[view.roundKey];saveWork();openList()}};
-$('gDiagB').onclick=diag;
+$('gDiagB').onclick=diag;$('gSitesB').onclick=()=>{if(!S||!S.token){alert('Сначала войдите.');return}checkSites()};
 if(S&&S.token)showMain();else showLogin();
 }
 
