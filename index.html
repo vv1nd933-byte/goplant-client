@@ -59,6 +59,7 @@ label{font-size:13px;color:var(--mut)}
 #v-gp,#v-sensor{display:grid;gap:14px}
 .nav{display:flex;gap:6px}.nav button{flex:1;background:transparent;color:var(--ink);border:1.5px solid var(--line)}.nav button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .gT.on{background:var(--ink)!important;color:var(--bg)!important}
+table.rep{border-collapse:collapse;font-size:12px;white-space:nowrap}table.rep th,table.rep td{border:1px solid var(--line);padding:3px 5px}table.rep th{position:sticky;top:0;background:var(--bg);font-weight:600}table.rep td:last-child{white-space:normal;min-width:220px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -95,9 +96,21 @@ label{font-size:13px;color:var(--mut)}
   <button class="sec gT on" data-g="rounds" style="flex:1">Маршруты</button>
   <button class="sec gT" data-g="drafts" style="flex:1">Начатые</button>
   <button class="sec gT" data-g="forms" style="flex:1">Формы</button>
+  <button class="sec gT" data-g="report" style="flex:1">Отчёт</button>
  </div>
  <input id="gFind" placeholder="Поиск" style="margin-top:8px" autocomplete="off">
  <div id="gItems" style="margin-top:8px;display:grid;gap:6px"></div>
+</section>
+
+<section id="gpReport" class="hidden">
+ <h2>Отчёт по площадке</h2>
+ <div style="display:grid;gap:8px">
+  <div><label for="rSite">Площадка</label><select id="rSite"></select></div>
+  <div class="row" style="gap:8px"><div style="flex:1"><label for="rFrom">С</label><input id="rFrom" type="date"></div><div style="flex:1"><label for="rTo">По</label><input id="rTo" type="date"></div></div>
+ </div>
+ <div class="row" style="margin-top:10px"><button id="rRunB">Сформировать</button><button id="rXlsB" class="sec">Скачать Excel</button></div>
+ <div class="cap"><span id="rMsg">Отчёт строится из истории ответов GoPlant под вашей сессией, отдельный API-логин не нужен. История хранит около 10 последних обходов каждого насоса.</span></div>
+ <div id="rTable" style="overflow:auto;max-height:70vh;margin-top:8px"></div>
 </section>
 
 <section id="gpRound" class="hidden">
@@ -206,7 +219,7 @@ label{font-size:13px;color:var(--mut)}
 </section>
 <p style="font-size:13px;color:var(--mut);margin:0">Версия 1.0. Поддерживаются CMDT 392 (QuickCollect) и CMDT 390/391. Данные хранятся только на этом телефоне.</p>
 </div>
-<p style="font-size:13px;color:var(--mut);margin:0">GoPlant-клиент 0.2: вход, маршруты, формы, замеры вибрации, отправка. Работает с сервером GoPlant под вашим логином.</p>
+<p style="font-size:13px;color:var(--mut);margin:0">GoPlant-клиент 0.3: вход, маршруты, формы, замеры вибрации, отправка, отчёт по площадке. Работает с сервером GoPlant под вашим логином.</p>
 </main>
 
 <dialog id="dlg"><h2 id="dT">Файл</h2><p style="font-size:14px;margin:0 0 8px">Если файл не скачался, скопируйте текст и вставьте в Заметки или письмо.</p><textarea id="dX" readonly></textarea><div class="row" style="margin-top:8px"><button id="dCopy">Копировать</button><button id="dClose" class="sec">Закрыть</button></div></dialog>
@@ -672,12 +685,13 @@ function elName(el){
 const ST_TXT={0:'не начат',3:'удалён',4:'пропущен',7:'черновик',8:'готов',11:'в работе'};
 
 // ---------------- rendering: list
-function showLogin(){$('gpLogin').classList.remove('hidden');for(const id of['gpMain','gpList','gpRound','gpForm'])$(id).classList.add('hidden')}
+function showLogin(){$('gpLogin').classList.remove('hidden');for(const id of['gpMain','gpList','gpRound','gpForm','gpReport'])$(id).classList.add('hidden')}
 function showMain(){$('gpLogin').classList.add('hidden');$('gpMain').classList.remove('hidden');$('gWho').textContent=(S.name||S.login)+' · '+S.server.replace(/^https?:\/\//,'');openList()}
-function openList(){view.roundKey=null;view.draft=null;$('gpList').classList.remove('hidden');$('gpRound').classList.add('hidden');$('gpForm').classList.add('hidden');renderAll()}
+function openList(){view.roundKey=null;view.draft=null;$('gpList').classList.remove('hidden');$('gpReport').classList.add('hidden');$('gpRound').classList.add('hidden');$('gpForm').classList.add('hidden');renderAll()}
 function renderAll(){
  $('gSyncInfo').textContent=C.at?'Обновлено '+new Date(C.at).toLocaleString('ru-RU'):'Данные ещё не загружены';
  for(const b of document.querySelectorAll('.gT'))b.classList.toggle('on',b.dataset.g===view.tab);
+ const isRep=view.tab==='report';$('gpReport').classList.toggle('hidden',!isRep);$('gFind').classList.toggle('hidden',isRep);$('gItems').classList.toggle('hidden',isRep);if(isRep)return;
  const q=$('gFind').value.trim().toLowerCase();const box=$('gItems');box.textContent='';
  const item=(title,sub,fn)=>{const b=document.createElement('button');b.className='sec';b.style.cssText='text-align:left;display:block;width:100%';b.innerHTML='<b>'+esc(title)+'</b>'+(sub?'<div style="font-size:13px;color:var(--mut);font-weight:400">'+esc(sub)+'</div>':'');b.onclick=fn;box.appendChild(b)};
  const match=t=>!q||String(t).toLowerCase().includes(q);
@@ -1027,6 +1041,171 @@ function diag(){
  try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download=name;document.body.appendChild(a);a.click();a.remove()}catch(e){}
  $('dT').textContent=name;$('dX').value=txt;try{$('dlg').showModal()}catch(e){$('dlg').setAttribute('open','')}
 }
+
+// ---------------- report (port of GoplantMonitor report.py / Module1.Update_click), data from HistoryForm under the user's own session
+const REP_SITES={AKT:'Aktogay-1 Sulphide Plant',AKX:'Aktogay-2 Sulphide Plant',BOZ:'Bozshakol Sulphide Plant'};
+const REP_PUMPS={"AKT":[["3350-PU-341","650 U-MCR","42.2m, 7685 m³/h, @306 rpm"],["3350-PU-342","650 U-MCR","42.2m, 7685 m³/h, @306 rpm"],["3340-PU-332","350 MCU","25m, 1680 m³/h, @372 rpm"],["3340-PU-333","350 MCU","25m, 1680 m³/h, @372 rpm"],["3445-PU-406","6 EAHF","19,5m, 203,1 m³/h, @624 rpm"],["3445-PU-406A","6 EAHF","19,5m, 203,1 m³/h, @624 rpm"],["3445-PU-405","10/8 EM","8,9m, 364 m³/h, @444 rpm"],["3443-PU-401","300 FFL","12,9m, 1078 m³/h, @486 rpm"],["3820-PU-603","75 NPCWBH","21m, 77,3 m³/h, @1287 rpm"],["3820-PU-605","75 NPCWBH","21m, 77,3 m³/h, @1287 rpm"],["3820-PU-606","75 NPCWBH","21m, 77,3 m³/h, @1287 rpm"],["3820-PU-607","75 NPCWBH","21m, 77,3 m³/h, @1287 rpm"],["3421-PU-351","12/10 EMF","6,3m, 565/403 m³/hб @421/406 rpm"],["3445-PU-409","100 PQCWBH","17,8m, 173 m³/h, @964 rpm"],["3432-PU-375","6 EAHF","26m, 406,7/488 m³/hб @715/728 rpm"],["3443-PU-402","2 CAHF",null],["3443-PU-402A","2 CAHF",null],["3443-PU-403","3 CAHF","14m, 65,7/92 m³/h, @1136/1169 rpm"],["3433-PU-395","300 FFLF","28,2m, 937,9/1313 m³/hб @655/680 rpm"],["3720-PU-515","650 TU-L","19,3m, 8321,5 m³/h, @262 rpm"],["3720-PU-516","650 TU-L","19,3m, 8321,5 m³/h, @262 rpm"],["3421-PU-353","12/10 EMF","6,3m, 701 m³/hб @417 rpm"],["3432-PU-376","4/3 D-AH","34m, 186,2 m³/h, @1854 rpm"],["3432-PU-377","4/3 D-AH","28m, 160 m³/h, @1681 rpm"],["3432-PU-378","1.5/1 BAH","72m, 18 m³/h, @3981 rpm"],["3433-PU-379","1.5/1 BAH","72m, 18 m³/h, @3981 rpm"],["3464-PU-445","3-2 C-AH",null],["3464-PU-447","2-1.5B-AH",null],["3464-PU-449","1.5-1B-AH",null],["3433-PU-396","4/3 D-AH","34,3m, 183,9 m³/h, @1855 rpm"],["3433-PU-397","4/3 D-AH","29,6m, 158,6 m³/h, @1696 rpm"],["3560-PU-501","1.5/1 BAH","23,9/71,5m, 6,7 m³/h, @2273/3924 rpm"],["3560-PU-503","75 NPCWBH",null],["3464-PU-451","2 CAHF","29m, 15,9 m³/h, @1863 rpm"],["3462-PU-432","100 PQCWBH","21,2m, 129 m³/h, @1014 rpm"],["3462-PU-431","2 CAHF",null],["3461-PU-425","100 PQCWBH",null],["3461-PU-427","100 PQCWBH",null],["3520-PU-468","75 NPCWBH","25,6m, 136 m³/h, @1500 rpm"],["3520-PU-468A","100 PQCWBH",null],["3461-PU-423","75 NPCWBH","11,5m, 88,1 m³/h, @1006 rpm"],["3461-PU-424","75 NPCWBH","11,5m, 88,1 m³/h, @1006 rpm"],["3461-PU-426","75 NPCWBH","21,3m, 136 m³/h, @1401 rpm"],["3530-PU-482","75 NPCWBH","35,2m, 108 m³/h, @1678 rpm"],["3530-PU-477","150 RCWBH","52,3/33,6m, 280/388 m³/h, @1230/1031 rpm"],["3530-PU-478","150 RCWBH","52,3/33,6m,280/388 m³/h, @1230/1031 rpm"],["3730-PU-525",null,null],["3730-PU-526","16/14 GAH","21,2/18,1m,1200/1429 m³/h, @362/368 rpm"],["3730-PU-527",null,null],["3730-PU-528","16/14 GAH","21,2/18,1m,1200/1429 m³/h, @362/368 rpm"],["3730-PU-531","20/18 АН","35,6m,3085 m³/hб @325 rpm"],["3730-PU-532","20/18 АН","35,6m,3085 m³/hб @325 rpm"],["3730-PU-541","20/18 АН","35,6m,3085 m³/hб @325 rpm"],["3730-PU-542","20/18 АН",null]],"AKX":[["3340-PU-332","350TU-MCU-G","24.3 m(SL), 1681 m³/hr , 374 rpm"],["3340-PU-333","350TU-MCU-G","24.3 m(SL), 1681 m³/hr , 374 rpm"],["3350-PU-341","650 U-MCR-G","45.4 m, 7682.4 m³/hr, 310 rpm"],["3350-PU-342","650 U-MCR-G","45.4 m, 7682.4 m³/hr, 310 rpm"],["3421-PU-351","10E-MF","6.8 m(Sl), 565.0 m³/hr, 421 rpm"],["3421-PU-353","10E-MF","6.3 m(Sl), 701.0 m³/hr, 417 rpm"],["3432-PU-375","6E-AHF","26.0 m(Sl), 488.0 m³/hr, 728 rpm"],["3433-PU-395","300FF-LF","28.2 m(Sl), 1313.0 m³/hr, 680 rpm"],["3443-PU-401","300FF-L","12.9 m(Sl), 1078.0 m³/hr, 486 rpm"],["3443-PU-402","3C-AHF","14.1 m(Sl), 106.2 m³/hr, 1245 rpm"],["3443-PU-403","3C-AHF","14.0 m(Sl), 92.0 m³/hr, 1169 rpm"],["3445-PU-405","10-8E-M","8.9 m(Sl), 364.0 m³/hr, 444 rpm"],["3445-PU-406","6E-AHF","19.5 m(Sl), 325.0 m³/hr, 663 rpm"],["3445-PU-409","100PQC-WBH","17.8 m(Sl), 173.0 m³/hr, 964 rpm"],["3461-PU-423","75 NPC WBH","11.5 m(Sl), 88.1 m³/hr, 1006 rpm"],["3461-PU-424","75 NPC WBH","11.5 m(Sl), 88.1 m³/hr, 1006 rpm"],["3461-PU-425","75 NPC WBH","25.9 m(Sl), 88.1 m³/hr, 1433 rpm"],["3461-PU-426","75 NPC WBH","21.3 m(Sl), 136.0 m³/hr, 1401 rpm"],["3461-PU-427","75 NPC WBH","17.1 m(Sl), 117.0 m³/hr, 1242 rpm"],["3462-PU-432","100 PQC-WBH","21.2 m(Sl), 129.0 m³/hr, 1014 rpm"],["3464-PU-451","2C-AHF","29.0 m(Sl), 15.9 m³/hr, 1863 rpm"],["3520-PU-468","75NPC-WBH","25.6 m(Sl), 136.0 m³/hr, 1500 rpm"],["3520-PU-468A","75NPC-WBH",null],["3530-PU-477","150RC-WBH","52.3 m(Sl), 280.0 m³/hr, 1250 rpm"],["3530-PU-478","150RC-WBH","52.3 m(Sl), 280.0 m³/hr, 1250 rpm"],["3530-PU-482","75 NPC WBH","35.2 m(Sl), 108.0 m³/hr, 1678 rpm"],["3560-PU-501","1,5-1B-AH","71.5 m(Sl), 6.70 m³/hr, 3924 rpm"],["3720-PU-515","650TU-L","26.7 m(Sl), 8321.5 m³/hr, 295 rpm"],["3720-PU-516","650TU-L","26.7 m(Sl), 8321.5 m³/hr, 295 rpm"],["3720-PU-538","16-14 U-AHPP","57,20 m (Sl), 3237.0 m³/hr, 541 rpm"],["3720-PU-546","16-14 U-AHPP","57,20 m (Sl), 3237.0 m³/hr, 541 rpm"],["3820-PU-606","75 NPC WBH","21.0 m(Sl), 77.3 m³/hr, 1287 rpm"],["3820-PU-607","75 NPC WBH","21.0 m(Sl), 77.3 m³/hr, 1287 rpm"],["3432-PU-376","4/3 D-AH",null],["3432-PU-377","4/3 D-AH",null],["3432-PU-378","1.5/1 BAH",null],["3433-PU-379","1.5/1 BAH",null],["3432-PU-396","4/3 D-AH",null],["3432-PU-397","4/3 D-AH",null],["3820-PU-603","4/3 D-AH",null],["3820-PU-605","2/1.5 BAH",null],["3820-PU-445",null,null],["3820-PU-447",null,null],["3481-PU-449",null,null],["3481-PU-503",null,null],["3481-PU-933","2/1.5 BAH",null],["3481-PU-965","2/1.5 BAH",null]],"BOZ":[["3320-PU-225","200 SVSP","27.0m, 84.72l/s @ 759rpm"],["3340-PU-332","350 FFL","17.8m, 381.11l/s @ 605rpm"],["3340-PU-333","350 FFL","17.8m, 381.11l/s @ 605rpm"],["3350-PU-341","650 U-MCR","42.2m, 2103.88l/s  @ 300rpm"],["3350-PU-342","650 U-MCR","42.2m, 2103.88l/s  @ 300rpm"],["3421-PU-351","300 FLF"," 7.0m, 311.11l/s @ 370rpm"],["3421-PU-353","450 G-LF","11.0m, 567.78l/s @ 260rpm"],["3432-PU-375","12/10 EEMF","23.4m, 267.78l/s @ 776rpm"],["3432-PU-376","6/4  E-AH",null],["3432-PU-377","6/4  E-AH",null],["3433-PU-395","300 FFLF","29.5m, 487.50l/s @ 714rpm"],["3433-PU-396","6/4  E-AH",null],["3433-PU-397","6/4  E-AH",null],["3443-PU-401","500 STL","13.8m, 767.78l/s @ 306rpm"],["3443-PU-402","10/8 EMF","14.6m, 172.78l/s @ 549rpm"],["3443-PU-403","6 EAHF","15.0m, 92.78l/s @ 539rpm"],["3445-PU-404","12/10 EMF","15.3m, 246.67l/s @ 667rpm"],["3445-PU-405","300 FFL","16.6m, 347.22l/s @ 532rpm"],["3445-PU-406","6 EAHF","18.7m, 92.50l/s @ 649rpm"],["3461-PU-423","100 PQCWBH","13.1m, 35.14l/s @ 806rpm"],["3461-PU-424","100 PQCWBH","13.1m, 35.14l/s @ 806rpm"],["3461-PU-425","75 NPCWBH","28.0m, 35.14l/s @ 1540rpm"],["3461-PU-426","75 NPCWBH","19.1m, 28.33l/s @ 1264rpm"],["3461-PU-427","100 PQCWBH","16.5m, 46.67l/s @ 930rpm"],["3462-PU-432","100 PQCWBH","24.6m, 49.17l/s @ 1107rpm"],["3464-PU-445","1.5/1 BAH",null],["3464-PU-447","2/1.5 BAH",null],["3464-PU-449","2/1.5 BAH",null],["3464-PU-451","1.5/1 BAH","31.3m, 3.28l/s @ 2617rpm"],["3520-PU-468","75 NPCWBH","30.5m, 48.61l/s @ 1670rpm"],["3530-PU-477","150 RCWBH","70.9m, 107.78l/s @ 1378rpm"],["3530-PU-478","150 RCWBH","70.9m, 107.78l/s @ 1378rpm"],["3530-PU-482","75 NPCWBH","35.6m, 30.00l/s @ 1671rpm"],["3560-PU-501","1.5/1 BAH","88.9m, 3.47l/s @ 4374rpm"],["3720-PU-515","650 TU-L","18.6m, 2363.33l/s @ 258rpm"],["3720-PU-516","650 TU-L","18.6m, 2363.33l/s @ 258rpm"],["3730-PU-525","16/14 GAH","28.5m, 333.33l/s @ 371rpm"],["3730-PU-526","16/14 GAH","28.5m, 333.33l/s @ 371rpm"],["3730-PU-527","16/14 GAH","28.5m, 333.33l/s @ 371rpm"],["3730-PU-528","16/14 GAH","28.5m, 333.33l/s @ 371rpm"],["3730-PU-531","20/18 TUAH","36.0m, 887.50l/s @ 344rpm"],["3730-PU-532","20/18 TUAH","36.0m, 887.50l/s @ 344rpm"],["3730-PU-533","20/18 TUAHPP","36.0m, 887.50l/s @ 344rpm"],["3730-PU-534","20/18 TUAHPP","36.0m, 887.50l/s @ 344rpm"],["3730-PU-541","20/18 TUAH","36.0m, 887.50l/s @ 344rpm"],["3730-PU-542","20/18 TUAH","36.0m, 887.50l/s @ 344rpm"],["3730-PU-543","20/18 TUAHPP","36.0m, 887.50l/s @ 344rpm"],["3730-PU-544","20/18 TUAHPP","36.0m, 887.50l/s @ 344rpm"],["3820-PU-603","4/3 CA-H","20 m, 80 m3/hr"],["3820-PU-604","4/3 CA-H",null],["3820-PU-605","2/1.5 BAH","30 m30, m3/hr"],["3820-PU-606","2/1.5 BAH","24.1m, 9.17l/s @ 2144rpm"],["3820-PU-607","2/1.5 BAH","24.1m, 9.17l/s @ 2144rpm"],["3820-PU-608","2/1.5 BAH",null],["3820-PU-609","75 NPCWBH",null],["3444-PU-418","350 FFLF",null],["3444-PU-419","10/8 EMF",null]]};
+const REP_HDR=[[null, "NEEDS INVESTIGATION", null, null, null, null, null, "Motor Health", null, "Bearing Health ", null, null, null, null, null, null, "Gland Health", null, null, null, "Drive Health", null, null, "ALARM", null, null, null], [null, "ALARM", "Greased last 2-4hrs :", "N", "Ambient \nTemp. : ", "23 °C", null, "mm/s", "°C", "°C", "mm/s", "G", "°C", "mm/s", "G", "Grease cond.", "Bar", "Bar", "m3/h", "Adjust", "°C", "mm/s", null, "Weir Findings & Recommeded Actions to improve Performance and/or Health", null, null, null], [null, null, "Performance\nCondition", "Tagno + Equipment type ", null, "Pump Design duty specs \n(Flow-Amps-rpm)", "Measurement time", "Max. RMS \nVib. Motor", "Max Temp. Motor", "Теmp. NDE", "RMS  \nVib. NDE", "G-spike /  gE \nNDE", "Теmp.\nDE", "RMS  \nVib. \nDE", "G-spike /  gE \nDE", "NDE Grease condition", "Pressure Slurry", "Pressure\nGSW", "Flow\nGSW", "Gland Adjusted \nY / N / C", "Max Temp. Gearbox", "Max. RMS Vib. Gearbox", "V-belts & Pulley's", "Health Condition", "need to create Work order \nY/ N", "Recommended Actions for Site ", null]];
+const R_Y='FFFF00',R_R='FF0000',R_G='92D050',R_W='FFFFFF';
+const C_FLAG=1,C_ROUND=2,C_PERF=3,C_TAG=4,C_TYPE=5,C_DUTY=6,C_TIME=7,C_MT_V=8,C_MT_T=9,C_NDE_T=10,C_NDE_V=11,C_NDE_A=12,C_DE_T=13,C_DE_V=14,C_DE_A=15,C_LAB=16,C_PRS=17,C_PRW=18,C_FLW=19,C_GLAND=20,C_GB_T=21,C_GB_V=22,C_VB=23,C_REC=26,C_TRANSL=27,R_NCOLS=27;
+const R_NUMFMT_COLS=[8,11,12,14,15,22];
+const VALUE_CODES={'01':[C_NDE_A,'-'],'02':[C_NDE_V,'-'],'03':[C_DE_A,'-'],'04':[C_DE_V,'-'],'05':[C_MT_V,'-'],'06':[C_GB_V,'-'],'07':[C_NDE_T,'-'],'08':[C_DE_T,'-'],'09':[C_MT_T,'-'],'10':[C_GB_T,'-'],'11':[C_LAB,'-'],'12':[C_VB,'-'],'13':[C_GLAND,'-'],'14':[C_PRS,'-'],'15':[C_PRW,'-'],'16':[C_FLW,'-'],'17':[null,' '],'18':[C_PERF,' ']};
+const NUM_RE=/^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/;
+const isNumText=s=>NUM_RE.test(s);
+function excelCell(v){if(v==null)return null;if(typeof v==='string'&&isNumText(v))return Number(v);return v}
+const isNumRaw=v=>v!=null&&(typeof v==='number'||(typeof v==='string'&&isNumText(v)));
+const isNumCell=v=>v==null||typeof v==='number';
+const num=v=>v==null?0:Number(v);
+const gt4=v=>typeof v==='string'?true:num(v)>4;
+function parseGpDate(s){const m=/^(\d{4})\/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2})\s*(AM|PM)?/i.exec(s||'');if(!m)return null;let h=+m[4];if(m[7]){const pm=/pm/i.test(m[7]);if(h===12)h=pm?12:0;else if(pm)h+=12}return new Date(+m[1],+m[2]-1,+m[3],h,+m[5],+m[6])}
+const p2=n=>String(n).padStart(2,'0');
+const ruDate=d=>p2(d.getDate())+'.'+p2(d.getMonth()+1)+'.'+d.getFullYear();
+const ruDT=d=>ruDate(d)+' '+p2(d.getHours())+':'+p2(d.getMinutes());
+
+// rounds per pump tag prefix (WK_<SG>_<num>) from history records
+function repRounds(hist,tagMap,d1,d2,gapHours){
+ const byAsset={};
+ for(const h of hist){const tag=tagMap[h.assetID+'|'+h.stepFamilyID];if(!tag)continue;const t=parseGpDate(h.responseDate);if(!t)continue;
+  (byAsset[h.assetID]=byAsset[h.assetID]||[]).push({tag,value:h.value,date:h.responseDate,t})}
+ const out={};const gap=(gapHours||12)*3600e3;
+ for(const a in byAsset){const recs=byAsset[a].sort((x,y)=>x.t-y.t);let cur=null;const rounds=[];
+  for(const r of recs){if(!cur||r.t-cur.last>gap){cur={start:r.t,last:r.t,vals:{}};rounds.push(cur)}cur.last=r.t;
+   const code=r.tag.slice(r.tag.lastIndexOf('_')+1),pre=r.tag.slice(0,r.tag.lastIndexOf('_'));cur.pre=pre;cur.vals[code]=r}
+  for(const rd of rounds){if(rd.start<d1||rd.start>d2)continue;(out[rd.pre]=out[rd.pre]||[]).push(rd)}}
+ for(const k in out)out[k].sort((x,y)=>y.start-x.start);
+ return out}
+
+function buildReport(roundsByPre,sg,pumps){
+ const out=[];
+ for(const [ptag,ptype,pduty] of pumps){
+  const tagTxt=ptag==null?'':String(ptag);const pre='WK_'+sg+'_'+tagTxt.slice(8);
+  const rounds=roundsByPre[pre]||[];
+  if(!rounds.length){const row={cells:Array(R_NCOLS).fill(null),fills:{},flagged:false};row.cells[C_TAG-1]=excelCell(ptag);row.cells[C_TYPE-1]=excelCell(ptype);row.cells[C_DUTY-1]=excelCell(pduty);row.cells[C_ROUND-1]='*';out.push(row);continue}
+  for(const rd of rounds){
+   const raw={};for(const code in VALUE_CODES){const rec=rd.vals[code];raw[code]=rec?rec.value:VALUE_CODES[code][1]}
+   const rec00=rd.vals['00'];const mt=rec00?ruDT(rec00.t):' ';
+   const row={cells:Array(R_NCOLS).fill(null),fills:{},flagged:false};const set=(c,v)=>row.cells[c-1]=v,get=c=>row.cells[c-1];
+   let vibA='',lab='',gland='',gsw='',vb='';
+   set(C_ROUND,ruDate(rd.start));
+   set(C_PERF,excelCell(raw['18']));const perf=get(C_PERF);
+   if(perf==='In working condition')row.fills[C_PERF]=R_G;if(perf==='Not running')row.fills[C_PERF]=R_Y;if(perf==='Alarm')row.fills[C_PERF]=R_R;
+   set(C_TAG,excelCell(ptag));set(C_TYPE,excelCell(ptype));set(C_DUTY,excelCell(pduty));set(C_TIME,mt);
+   set(C_MT_V,excelCell(raw['05']));set(C_MT_T,excelCell(raw['09']));
+   const temp=(col,code)=>{set(col,excelCell(raw[code]));if(isNumRaw(raw[code])){const t=Number(raw[code]);if(t>80)row.fills[col]=R_Y;if(t>90)row.fills[col]=R_R}else row.fills[col]=R_W};
+   const acc=(col,code)=>{set(col,excelCell(raw[code]));const v=get(col);if(isNumCell(v)){if(num(v)>=2)row.fills[col]=R_Y;if(num(v)>=4)row.fills[col]=R_R}else row.fills[col]=R_W};
+   temp(C_NDE_T,'07');set(C_NDE_V,excelCell(raw['02']));acc(C_NDE_A,'01');
+   temp(C_DE_T,'08');set(C_DE_V,excelCell(raw['04']));acc(C_DE_A,'03');
+   const a=get(C_NDE_A),b=get(C_DE_A);const enter=isNumCell(a)||(isNumCell(b)&&num(b)===-1);
+   if(enter&&(gt4(a)||gt4(b))){vibA='Check bearing assembly vibration';row.flagged=true;set(C_FLAG,'a')}
+   set(C_LAB,excelCell(raw['11']));if(get(C_LAB)==='Add'){row.fills[C_LAB]=R_Y;lab='Add grease to labyrinth sealings'}if(get(C_LAB)==='Alarm')row.fills[C_LAB]=R_R;
+   set(C_PRS,excelCell(raw['14']));set(C_PRW,excelCell(raw['15']));set(C_FLW,excelCell(raw['16']));
+   const prs=get(C_PRS),prw=get(C_PRW);
+   if(isNumCell(prs)&&isNumCell(prw)){if(num(prs)>=num(prw)-0.35){gsw='Increase gland seal water pressure';row.fills[C_PRW]=R_R}if(num(prs)<=num(prw)-2){gsw='Decrease gland seal water pressure';row.fills[C_PRW]=R_Y}}else row.fills[C_PRW]=R_W;
+   set(C_GLAND,excelCell(raw['13']));const g=get(C_GLAND);
+   if(g==='High leakage'){row.fills[C_GLAND]=R_Y;gland='Adjust gland seal'}if(g==='Low leakage'){row.fills[C_GLAND]=R_R;gland='Low water leakage, untorque packing'}if(g==='Change packing'){row.fills[C_GLAND]=R_R;gland='Change packing'}
+   set(C_GB_T,excelCell(raw['10']));set(C_GB_V,excelCell(raw['06']));
+   set(C_VB,excelCell(raw['12']));const v=get(C_VB);
+   if(v==='Check tension'){row.fills[C_VB]=R_Y;vb='Check belts tension'}if(v==='Check pulley'){row.fills[C_VB]=R_Y;vb='Check pulleys condition'}if(v==='Change belts'){row.fills[C_VB]=R_Y;vb='Replace belts'}
+   const com=raw['17'];const recTxt=[com==null?'':String(com),vibA,lab,gland,gsw,vb].join(' ');
+   set(C_REC,excelCell(recTxt));
+   out.push(row)}}
+ return out}
+
+// ---------------- report: server side (read only)
+async function hget(path,params){const base=S.server.replace(/\/+$/,'');const q=new URLSearchParams(Object.assign({token:S.token,webAppVersion:APP_VERSION},params));
+ let r;try{r=await fetch(base+path+'?'+q)}catch(e){throw new GpError('Нет связи с сервером ('+e.message+')',0)}
+ const t=await r.text();let d=null;try{d=JSON.parse(t)}catch(e){}
+ if(r.status===401)throw new GpError('Сервер ответил 401: нет доступа или сессия закончилась.',401);
+ if(!r.ok)throw new GpError('Сервер ответил '+r.status+': '+t.slice(0,200),r.status);return d}
+async function syncDomainG(domain,g){const keep=S.groupId;S.groupId=g;try{return await syncDomain(domain)}finally{S.groupId=keep}}
+async function repGroupId(sg){
+ let gs=LS.get('gp_groups',null);
+ if(!gs){try{const raw=await hget('/api/svc/usersettings/GetStorageGroups',{storageGroupId:S.groupId});gs=[];collectGroups(raw,gs,0);LS.set('gp_groups',gs)}catch(e){gs=[]}}
+ const g=gs.find(x=>String(x.name).trim().toUpperCase()===sg);return g?g.id:S.groupId}
+let REP=null;
+async function runReport(){
+ const sg=$('rSite').value;const d1=new Date($('rFrom').value+'T00:00:00'),d2=new Date($('rTo').value+'T23:59:59');
+ if(isNaN(d1)||isNaN(d2)||d1>d2){$('rMsg').textContent='Проверьте даты.';return}
+ LS.set('gp_rep',{site:sg,from:$('rFrom').value,to:$('rTo').value});
+ $('rRunB').disabled=true;$('rXlsB').disabled=true;$('rTable').textContent='';
+ const say=s=>$('rMsg').textContent=s;
+ try{
+  say('Площадка '+sg+': ищу форму…');const g=await repGroupId(sg);
+  const forms=(await syncDomainG('forms',g)).data||[];
+  const pref='WK_'+sg+'_';const tagMap={};let fams=new Set();
+  for(const f of forms){const ets=(fmeta(f).externalTags||[]).filter(t=>String(t.tagDataValue||'').startsWith(pref));if(!ets.length)continue;
+   const fam={};for(const p of f.pages||[])for(const s of p.steps||[])fam[s.ID]=s.stepFamilyID;
+   for(const t of ets)if(fam[t.stepId]!=null)tagMap[t.assetId+'|'+fam[t.stepId]]=t.tagDataValue;fams.add(fmeta(f).formFamilyID)}
+  if(!fams.size)throw new GpError('На площадке '+sg+' не нашлась форма с тегами '+pref+'… Возможно, у этой учётки нет доступа к площадке.');
+  let hist=[];
+  for(const fam of fams){say('Загружаю историю ответов (это может занять до минуты)…');const h=await hget('/api/svc/sync/HistoryForm',{formFamily:fam,storageGroupID:g});hist=hist.concat((h&&h.data)||[])}
+  const rp=repRounds(hist,tagMap,d1,d2,12);
+  const rows=buildReport(rp,sg,REP_PUMPS[sg]||[]);
+  REP={sg,d1,d2,rows,at:new Date()};
+  window.GP_REP=()=>({rows,flat:Object.values(rp).flat().map(rd=>Object.values(rd.vals).map(v=>({tag:v.tag,rid:+rd.start,date:v.date,value:v.value}))).flat()});
+  const nR=rows.filter(r=>r.cells[C_ROUND-1]!=='*').length,nF=rows.filter(r=>r.flagged).length;
+  say('Готово: обходов '+nR+', насосов без данных за период '+rows.filter(r=>r.cells[C_ROUND-1]==='*').length+', с замечанием по вибрации '+nF+'. Записей истории: '+hist.length+'.');
+  drawReport();$('rXlsB').disabled=false;
+ }catch(e){say(e.message);if(e.status===401&&!/доступа к площадке/.test(e.message)){}}
+ finally{$('rRunB').disabled=false}}
+const SHOW_COLS=[1,2,3,4,5,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,26];
+const COL_RU={1:'!',2:'Обход',3:'Состояние',4:'Насос',5:'Тип',6:'Режим',7:'Время замера',8:'Вибр. двиг. mm/s',9:'T двиг. °C',10:'T NDE °C',11:'Вибр. NDE mm/s',12:'gE NDE',13:'T DE °C',14:'Вибр. DE mm/s',15:'gE DE',16:'Смазка NDE',17:'P пульпы',18:'P GSW',19:'Расход GSW',20:'Сальник',21:'T редуктора',22:'Вибр. редуктора',23:'Ремни',26:'Рекомендации'};
+function fmtCell(v,c){if(v==null)return'';if(c===C_FLAG)return v==='a'?'✓':v;if(typeof v==='number'&&R_NUMFMT_COLS.includes(c))return v.toFixed(2);return String(v)}
+function drawReport(){const box=$('rTable');box.textContent='';if(!REP)return;
+ const t=document.createElement('table');t.className='rep';
+ let h='<thead><tr>'+SHOW_COLS.map(c=>'<th>'+esc(COL_RU[c])+'</th>').join('')+'</tr></thead><tbody>';
+ for(const r of REP.rows){h+='<tr>'+SHOW_COLS.map(c=>{const f=r.fills[c];const st=f&&f!==R_W?' style="background:#'+f+';color:#000"':'';return'<td'+st+'>'+esc(fmtCell(r.cells[c-1],c))+'</td>'}).join('')+'</tr>'}
+ t.innerHTML=h+'</tbody>';box.appendChild(t)}
+
+// ---------------- xlsx writer (stored zip, no library)
+const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC_T[(c^b[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+function zipStore(files){const enc=new TextEncoder();const parts=[],central=[];let off=0;
+ for(const [name,txt] of files){const nb=enc.encode(name),data=enc.encode(txt),crc=crc32(data);
+  const lh=new DataView(new ArrayBuffer(30));lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint16(8,0,true);lh.setUint32(14,crc,true);lh.setUint32(18,data.length,true);lh.setUint32(22,data.length,true);lh.setUint16(26,nb.length,true);
+  parts.push(new Uint8Array(lh.buffer),nb,data);
+  const ch=new DataView(new ArrayBuffer(46));ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint32(16,crc,true);ch.setUint32(20,data.length,true);ch.setUint32(24,data.length,true);ch.setUint16(28,nb.length,true);ch.setUint32(42,off,true);
+  central.push(new Uint8Array(ch.buffer),nb);off+=30+nb.length+data.length}
+ const csize=central.reduce((s,a)=>s+a.length,0);const end=new DataView(new ArrayBuffer(22));end.setUint32(0,0x06054b50,true);end.setUint16(8,files.length,true);end.setUint16(10,files.length,true);end.setUint32(12,csize,true);end.setUint32(16,off,true);
+ return new Blob([...parts,...central,new Uint8Array(end.buffer)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})}
+const xe=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'');
+const colL=c=>{let s='';while(c>0){const m=(c-1)%26;s=String.fromCharCode(65+m)+s;c=Math.floor((c-1)/26)}return s};
+function reportXlsx(rep){
+ const fills=['none','gray125'];const fillId=rgb=>{if(!rgb)return 0;let i=fills.indexOf(rgb);if(i<0){fills.push(rgb);i=fills.length-1}return i};
+ const xfs=[];const xf=(fill,numfmt,bold,wrap,border)=>{const k=[fill,numfmt,bold,wrap,border].join(',');let i=xfs.indexOf(k);if(i<0){xfs.push(k);i=xfs.length-1}return i};
+ xf(0,0,0,0,0);
+ const rows=[];const cell=(r,c,v,s)=>{const ref=colL(c)+r;if(v==null||v==='')return s?'<c r="'+ref+'" s="'+s+'"/>':'';if(typeof v==='number')return'<c r="'+ref+'" s="'+s+'"><v>'+v+'</v></c>';return'<c r="'+ref+'" s="'+s+'" t="inlineStr"><is><t xml:space="preserve">'+xe(v)+'</t></is></c>'};
+ const hb=xf(0,0,1,0,0);
+ rows.push('<row r="1">'+cell(1,3,'Condition Monitoring Report - WARMAN Pumps',hb)+'</row>');
+ rows.push('<row r="3">'+cell(3,4,'Site name :',0)+cell(3,5,REP_SITES[rep.sg]||rep.sg,hb)+'</row>');
+ rows.push('<row r="5">'+cell(5,4,'Date started :',0)+cell(5,5,ruDate(rep.d1),0)+'</row>');
+ rows.push('<row r="6">'+cell(6,4,'Date finished:',0)+cell(6,5,ruDate(rep.d2),0)+'</row>');
+ rows.push('<row r="7">'+cell(7,4,'Source:',0)+cell(7,5,'GoPlant answer history, '+ruDT(rep.at),0)+'</row>');
+ const hs=xf(fillId('D9D9D9'),0,1,1,1);
+ for(let i=0;i<REP_HDR.length;i++){const r=9+i;let s='<row r="'+r+'"'+(i===2?' ht="60" customHeight="1"':'')+'>';for(let c=1;c<=R_NCOLS;c++){const v=REP_HDR[i][c-1];if(i===0&&c<=2)continue;if(i===1&&c<=6)continue;s+=cell(r,c,v==null?'':String(v),i===2||(v!=null&&c>2)?hs:0)}rows.push(s+'</row>')}
+ let r=12;
+ for(const row of rep.rows){let s='<row r="'+r+'">';for(let c=1;c<=R_NCOLS;c++){let v=row.cells[c-1];if(c===C_FLAG&&v==='a')v='✓';const st=xf(fillId(row.fills[c]&&row.fills[c]!==R_W?row.fills[c]:null),R_NUMFMT_COLS.includes(c)&&typeof v==='number'?164:0,0,c===C_REC?1:0,1);s+=cell(r,c,v,st)}rows.push(s+'</row>');r++}
+ const widths=[4,11,16,14,14,22,16,9,9,9,9,9,9,9,9,11,9,9,9,11,9,9,14,10,10,50,30];
+ const sheet='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="11" topLeftCell="A12" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+widths.map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join('')+'</cols><sheetData>'+rows.join('')+'</sheetData></worksheet>';
+ const fillXml=fills.map(f=>f==='none'||f==='gray125'?'<fill><patternFill patternType="'+f+'"/></fill>':'<fill><patternFill patternType="solid"><fgColor rgb="FF'+f+'"/><bgColor indexed="64"/></patternFill></fill>').join('');
+ const xfXml=xfs.map(k=>{const [f,n,b,w,bd]=k.split(',').map(Number);return'<xf numFmtId="'+n+'" fontId="'+b+'" fillId="'+f+'" borderId="'+bd+'" xfId="0"'+(f?' applyFill="1"':'')+(n?' applyNumberFormat="1"':'')+(b?' applyFont="1"':'')+(bd?' applyBorder="1"':'')+(w?' applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>':'/>')}).join('');
+ const styles='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00_);[Red](#,##0.00)"/></numFmts><fonts count="2"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font></fonts><fills count="'+fills.length+'">'+fillXml+'</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top style="thin"><color auto="1"/></top><bottom style="thin"><color auto="1"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="'+xfs.length+'">'+xfXml+'</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+ return zipStore([
+  ['[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+  ['_rels/.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+  ['xl/workbook.xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Report" sheetId="1" r:id="rId1"/></sheets></workbook>'],
+  ['xl/_rels/workbook.xml.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+  ['xl/styles.xml',styles],['xl/worksheets/sheet1.xml',sheet]])}
+function saveReport(){if(!REP)return;const blob=reportXlsx(REP);const name='Report_'+REP.sg+'_'+ruDate(REP.d1)+'-'+ruDate(REP.d2)+'.xlsx';
+ const file=new File([blob],name,{type:blob.type});
+ try{if(navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file],title:name}).catch(()=>{});return}}catch(e){}
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove()}
+function initReport(){const st=LS.get('gp_rep',null);const today=new Date(),wk=new Date(Date.now()-7*864e5);const iso=d=>d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate());
+ $('rSite').innerHTML=Object.keys(REP_SITES).map(k=>'<option value="'+k+'">'+k+' · '+REP_SITES[k]+'</option>').join('');
+ $('rSite').value=(st&&st.site)||'BOZ';$('rFrom').value=iso(wk);$('rTo').value=iso(today);
+ $('rRunB').onclick=()=>{if(!S||!S.token){alert('Сначала войдите.');return}runReport()};$('rXlsB').onclick=saveReport;$('rXlsB').disabled=true}
+initReport();
+
 
 // ---------------- wiring
 $('gSrv').value=LS.get('gp_server','https://weir.goplant.mobi');$('gUser').value=LS.get('gp_login','');
