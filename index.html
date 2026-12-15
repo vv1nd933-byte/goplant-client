@@ -108,8 +108,10 @@ table.rep{border-collapse:collapse;font-size:12px;white-space:nowrap}table.rep t
   <div><label for="rSite">Площадка</label><select id="rSite"></select></div>
   <div class="row" style="gap:8px"><div style="flex:1"><label for="rFrom">С</label><input id="rFrom" type="date"></div><div style="flex:1"><label for="rTo">По</label><input id="rTo" type="date"></div></div>
  </div>
- <div class="row" style="margin-top:10px"><button id="rRunB">Сформировать</button><button id="rXlsB" class="sec">Скачать Excel</button></div>
+ <div class="row" style="margin-top:10px"><button id="rFindB" class="sec">Найти обходы</button></div>
  <div class="cap"><span id="rMsg">Отчёт строится из истории ответов GoPlant под вашей сессией, отдельный API-логин не нужен. История хранит около 10 последних обходов каждого насоса.</span></div>
+ <div id="rList" style="display:grid;gap:2px;margin-top:6px"></div>
+ <div class="row" style="margin-top:10px"><button id="rRunB">Сформировать</button><button id="rXlsB" class="sec">Скачать Excel</button></div>
  <div id="rTable" style="overflow:auto;max-height:70vh;margin-top:8px"></div>
 </section>
 
@@ -1071,7 +1073,7 @@ function repRounds(hist,tagMap,d1,d2,gapHours){
  for(const a in byAsset){const recs=byAsset[a].sort((x,y)=>x.t-y.t);let cur=null;const rounds=[];
   for(const r of recs){if(!cur||r.t-cur.last>gap){cur={start:r.t,last:r.t,vals:{}};rounds.push(cur)}cur.last=r.t;
    const code=r.tag.slice(r.tag.lastIndexOf('_')+1),pre=r.tag.slice(0,r.tag.lastIndexOf('_'));cur.pre=pre;cur.vals[code]=r}
-  for(const rd of rounds){if(rd.start<d1||rd.start>d2)continue;(out[rd.pre]=out[rd.pre]||[]).push(rd)}}
+  for(const rd of rounds){if(d1&&(rd.start<d1||rd.start>d2))continue;(out[rd.pre]=out[rd.pre]||[]).push(rd)}}
  for(const k in out)out[k].sort((x,y)=>y.start-x.start);
  return out}
 
@@ -1086,7 +1088,7 @@ function buildReport(roundsByPre,sg,pumps){
    const rec00=rd.vals['00'];const mt=rec00?ruDT(rec00.t):' ';
    const row={cells:Array(R_NCOLS).fill(null),fills:{},flagged:false};const set=(c,v)=>row.cells[c-1]=v,get=c=>row.cells[c-1];
    let vibA='',lab='',gland='',gsw='',vb='';
-   set(C_ROUND,ruDate(rd.start));
+   set(C_ROUND,rd.site?rd.site.label:ruDate(rd.start));
    set(C_PERF,excelCell(raw['18']));const perf=get(C_PERF);
    if(perf==='In working condition')row.fills[C_PERF]=R_G;if(perf==='Not running')row.fills[C_PERF]=R_Y;if(perf==='Alarm')row.fills[C_PERF]=R_R;
    set(C_TAG,excelCell(ptag));set(C_TYPE,excelCell(ptype));set(C_DUTY,excelCell(pduty));set(C_TIME,mt);
@@ -1122,13 +1124,17 @@ async function repGroupId(sg){
  let gs=LS.get('gp_groups',null);
  if(!gs){try{const raw=await hget('/api/svc/usersettings/GetStorageGroups',{storageGroupId:S.groupId});gs=[];collectGroups(raw,gs,0);LS.set('gp_groups',gs)}catch(e){gs=[]}}
  const g=gs.find(x=>String(x.name).trim().toUpperCase()===sg);return g?g.id:S.groupId}
-let REP=null;
-async function runReport(){
- const sg=$('rSite').value;const d1=new Date($('rFrom').value+'T00:00:00'),d2=new Date($('rTo').value+'T23:59:59');
- if(isNaN(d1)||isNaN(d2)||d1>d2){$('rMsg').textContent='Проверьте даты.';return}
- LS.set('gp_rep',{site:sg,from:$('rFrom').value,to:$('rTo').value});
- $('rRunB').disabled=true;$('rXlsB').disabled=true;$('rTable').textContent='';
- const say=s=>$('rMsg').textContent=s;
+let REP=null,RH=null; // RH: loaded history for one site {sg,rp,groups}
+// Group per-pump rounds into site rounds: one walk of the route can span two days.
+// A new site round starts when a pump repeats or after a pause of more than 3 days.
+function siteRounds(rp){const all=[];for(const pre in rp)for(const rd of rp[pre])all.push(rd);all.sort((a,b)=>a.start-b.start);
+ const out=[];let cur=null;
+ for(const rd of all){if(!cur||cur.pres.has(rd.pre)||rd.start-cur.last>72*3600e3){cur={start:rd.start,last:rd.start,pres:new Set(),items:[]};out.push(cur)}cur.pres.add(rd.pre);cur.items.push(rd);cur.last=rd.start;rd.site=cur}
+ out.forEach((g,i)=>{g.no=i+1;const a=new Date(g.start),b=new Date(g.last);g.label=ruDate(a)===ruDate(b)?ruDate(a):ruDate(a).slice(0,5)+'–'+ruDate(b)});return out}
+async function loadRounds(){
+ const sg=$('rSite').value;const say=s=>$('rMsg').textContent=s;
+ LS.set('gp_rep',{site:sg});
+ $('rFindB').disabled=true;$('rRunB').disabled=true;$('rXlsB').disabled=true;$('rTable').textContent='';$('rList').textContent='';REP=null;RH=null;
  try{
   say('Площадка '+sg+': ищу форму…');const g=await repGroupId(sg);
   const forms=(await syncDomainG('forms',g)).data||[];
@@ -1139,15 +1145,32 @@ async function runReport(){
   if(!fams.size)throw new GpError('На площадке '+sg+' не нашлась форма с тегами '+pref+'… Возможно, у этой учётки нет доступа к площадке.');
   let hist=[];
   for(const fam of fams){say('Загружаю историю ответов (это может занять до минуты)…');const h=await hget('/api/svc/sync/HistoryForm',{formFamily:fam,storageGroupID:g});hist=hist.concat((h&&h.data)||[])}
-  const rp=repRounds(hist,tagMap,d1,d2,12);
-  const rows=buildReport(rp,sg,REP_PUMPS[sg]||[]);
-  REP={sg,d1,d2,rows,at:new Date()};
-  window.GP_REP=()=>({rows,flat:Object.values(rp).flat().map(rd=>Object.values(rd.vals).map(v=>({tag:v.tag,rid:+rd.start,date:v.date,value:v.value}))).flat()});
-  const nR=rows.filter(r=>r.cells[C_ROUND-1]!=='*').length,nF=rows.filter(r=>r.flagged).length;
-  say('Готово: обходов '+nR+', насосов без данных за период '+rows.filter(r=>r.cells[C_ROUND-1]==='*').length+', с замечанием по вибрации '+nF+'. Записей истории: '+hist.length+'.');
-  drawReport();$('rXlsB').disabled=false;
- }catch(e){say(e.message);if(e.status===401&&!/доступа к площадке/.test(e.message)){}}
- finally{$('rRunB').disabled=false}}
+  const rp=repRounds(hist,tagMap,null,null,12);const groups=siteRounds(rp);
+  RH={sg,rp,groups,n:hist.length};drawRoundList();
+  say('В истории обходов: '+groups.length+' (с '+(groups[0]?groups[0].label:'—')+'). Ниже показаны обходы за выбранный период: отметьте нужные и нажмите «Сформировать».');$('rRunB').disabled=false;
+ }catch(e){say(e.message)}
+ finally{$('rFindB').disabled=false}}
+function drawRoundList(){const box=$('rList');box.textContent='';if(!RH)return;const total=(REP_PUMPS[RH.sg]||[]).length;
+ const d1=new Date($('rFrom').value+'T00:00:00'),d2=new Date($('rTo').value+'T23:59:59');
+ const head=document.createElement('div');head.className='row';head.style.gap='6px';
+ const mk=(t,fn)=>{const b=document.createElement('button');b.className='sec';b.textContent=t;b.style.cssText='min-height:34px;padding:4px 10px;flex:0 0 auto';b.onclick=fn;head.appendChild(b)};
+ mk('Все',()=>{for(const c of box.querySelectorAll('input[data-no]'))c.checked=true});mk('Ни одного',()=>{for(const c of box.querySelectorAll('input[data-no]'))c.checked=false});
+ box.appendChild(head);
+ const vis=RH.groups.filter(g=>g.last>=d1&&g.start<=d2);if(!vis.length){const e=document.createElement('div');e.className='cap';e.textContent='За выбранный период обходов нет. Самый ранний в истории: '+(RH.groups[0]?RH.groups[0].label:'нет')+'.';box.appendChild(e)}
+ for(const g of vis.slice().reverse()){const a=new Date(g.start),b=new Date(g.last);const same=ruDate(a)===ruDate(b);
+  const l=document.createElement('label');l.style.cssText='display:flex;gap:8px;align-items:center;color:var(--ink);padding:4px 0;border-bottom:1px solid var(--line)';
+  l.innerHTML='<input type="checkbox" data-no="'+g.no+'" style="width:auto;min-height:0" checked><span><b>Обход '+g.label+'</b><br><span style="font-size:13px;color:var(--mut)">'+p2(a.getHours())+':'+p2(a.getMinutes())+' – '+p2(b.getHours())+':'+p2(b.getMinutes())+' · насосов '+g.items.length+' из '+total+'</span></span>';
+  box.appendChild(l)}}
+function runReport(){if(!RH)return;const sel=new Set([...$('rList').querySelectorAll('input[data-no]:checked')].map(c=>+c.dataset.no));
+ if(!sel.size){$('rMsg').textContent='Отметьте хотя бы один обход.';return}
+ const rp={};for(const pre in RH.rp){const l=RH.rp[pre].filter(rd=>sel.has(rd.site.no));if(l.length)rp[pre]=l}
+ const gs=RH.groups.filter(g=>sel.has(g.no));const d1=new Date(Math.min(...gs.map(g=>g.start))),d2=new Date(Math.max(...gs.map(g=>g.last)));
+ const rows=buildReport(rp,RH.sg,REP_PUMPS[RH.sg]||[]);
+ REP={sg:RH.sg,d1,d2,rows,at:new Date(),nos:gs.map(g=>g.label)};
+ window.GP_REP=()=>({rows,flat:Object.values(rp).flat().map(rd=>Object.values(rd.vals).map(v=>({tag:v.tag,rid:+rd.start,date:v.date,value:v.value}))).flat(),groups:RH.groups.map(g=>({no:g.no,start:+g.start,last:+g.last,n:g.items.length}))});
+ const nR=rows.filter(r=>r.cells[C_ROUND-1]!=='*').length,nF=rows.filter(r=>r.flagged).length;
+ $('rMsg').textContent='Готово: обходов '+gs.length+', строк '+nR+', насосов без данных '+rows.filter(r=>r.cells[C_ROUND-1]==='*').length+', с замечанием по вибрации '+nF+'.';
+ drawReport();$('rXlsB').disabled=false}
 const SHOW_COLS=[1,2,3,4,5,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,26];
 const COL_RU={1:'!',2:'Обход',3:'Состояние',4:'Насос',5:'Тип',6:'Режим',7:'Время замера',8:'Вибр. двиг. mm/s',9:'T двиг. °C',10:'T NDE °C',11:'Вибр. NDE mm/s',12:'gE NDE',13:'T DE °C',14:'Вибр. DE mm/s',15:'gE DE',16:'Смазка NDE',17:'P пульпы',18:'P GSW',19:'Расход GSW',20:'Сальник',21:'T редуктора',22:'Вибр. редуктора',23:'Ремни',26:'Рекомендации'};
 function fmtCell(v,c){if(v==null)return'';if(c===C_FLAG)return v==='a'?'✓':v;if(typeof v==='number'&&R_NUMFMT_COLS.includes(c))return v.toFixed(2);return String(v)}
@@ -1180,7 +1203,7 @@ function reportXlsx(rep){
  rows.push('<row r="3">'+cell(3,4,'Site name :',0)+cell(3,5,REP_SITES[rep.sg]||rep.sg,hb)+'</row>');
  rows.push('<row r="5">'+cell(5,4,'Date started :',0)+cell(5,5,ruDate(rep.d1),0)+'</row>');
  rows.push('<row r="6">'+cell(6,4,'Date finished:',0)+cell(6,5,ruDate(rep.d2),0)+'</row>');
- rows.push('<row r="7">'+cell(7,4,'Source:',0)+cell(7,5,'GoPlant answer history, '+ruDT(rep.at),0)+'</row>');
+ rows.push('<row r="7">'+cell(7,4,'Source:',0)+cell(7,5,'GoPlant answer history, '+ruDT(rep.at)+(rep.nos?', rounds: '+rep.nos.join(', '):''),0)+'</row>');
  const hs=xf(fillId('D9D9D9'),0,1,1,1);
  for(let i=0;i<REP_HDR.length;i++){const r=9+i;let s='<row r="'+r+'"'+(i===2?' ht="60" customHeight="1"':'')+'>';for(let c=1;c<=R_NCOLS;c++){const v=REP_HDR[i][c-1];if(i===0&&c<=2)continue;if(i===1&&c<=6)continue;s+=cell(r,c,v==null?'':String(v),i===2||(v!=null&&c>2)?hs:0)}rows.push(s+'</row>')}
  let r=12;
@@ -1203,7 +1226,8 @@ function saveReport(){if(!REP)return;const blob=reportXlsx(REP);const name='Repo
 function initReport(){const st=LS.get('gp_rep',null);const today=new Date(),wk=new Date(Date.now()-7*864e5);const iso=d=>d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate());
  $('rSite').innerHTML=Object.keys(REP_SITES).map(k=>'<option value="'+k+'">'+k+' · '+REP_SITES[k]+'</option>').join('');
  $('rSite').value=(st&&st.site)||'BOZ';$('rFrom').value=iso(wk);$('rTo').value=iso(today);
- $('rRunB').onclick=()=>{if(!S||!S.token){alert('Сначала войдите.');return}runReport()};$('rXlsB').onclick=saveReport;$('rXlsB').disabled=true}
+ $('rFindB').onclick=()=>{if(!S||!S.token){alert('Сначала войдите.');return}loadRounds()};$('rRunB').onclick=runReport;$('rRunB').disabled=true;$('rXlsB').onclick=saveReport;$('rXlsB').disabled=true;
+ $('rFrom').onchange=$('rTo').onchange=()=>{if(RH)drawRoundList()};$('rSite').onchange=()=>{RH=null;REP=null;$('rList').textContent='';$('rTable').textContent='';$('rRunB').disabled=true;$('rXlsB').disabled=true}}
 initReport();
 
 
