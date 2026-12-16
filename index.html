@@ -106,7 +106,6 @@ table.rep{border-collapse:collapse;font-size:12px;white-space:nowrap}table.rep t
  <h2>Отчёт по площадке</h2>
  <div style="display:grid;gap:8px">
   <div><label for="rSite">Площадка</label><select id="rSite"></select></div>
-  <div class="row" style="gap:8px"><div style="flex:1"><label for="rFrom">С</label><input id="rFrom" type="date"></div><div style="flex:1"><label for="rTo">По</label><input id="rTo" type="date"></div></div>
  </div>
  <div class="row" style="margin-top:10px"><button id="rFindB" class="sec">Найти обходы</button></div>
  <div class="cap"><span id="rMsg">Отчёт строится из истории ответов GoPlant под вашей сессией, отдельный API-логин не нужен. История хранит около 10 последних обходов каждого насоса.</span></div>
@@ -1147,19 +1146,18 @@ async function loadRounds(){
   for(const fam of fams){say('Загружаю историю ответов (это может занять до минуты)…');const h=await hget('/api/svc/sync/HistoryForm',{formFamily:fam,storageGroupID:g});hist=hist.concat((h&&h.data)||[])}
   const rp=repRounds(hist,tagMap,null,null,12);const groups=siteRounds(rp);
   RH={sg,rp,groups,n:hist.length};drawRoundList();
-  say('В истории обходов: '+groups.length+' (с '+(groups[0]?groups[0].label:'—')+'). Ниже показаны обходы за выбранный период: отметьте нужные и нажмите «Сформировать».');$('rRunB').disabled=false;
+  say('В истории обходов: '+groups.length+' (с '+(groups[0]?groups[0].label:'—')+'). Ниже последние 10. Отметьте нужные и нажмите «Сформировать».');$('rRunB').disabled=false;
  }catch(e){say(e.message)}
  finally{$('rFindB').disabled=false}}
 function drawRoundList(){const box=$('rList');box.textContent='';if(!RH)return;const total=(REP_PUMPS[RH.sg]||[]).length;
- const d1=new Date($('rFrom').value+'T00:00:00'),d2=new Date($('rTo').value+'T23:59:59');
  const head=document.createElement('div');head.className='row';head.style.gap='6px';
  const mk=(t,fn)=>{const b=document.createElement('button');b.className='sec';b.textContent=t;b.style.cssText='min-height:34px;padding:4px 10px;flex:0 0 auto';b.onclick=fn;head.appendChild(b)};
  mk('Все',()=>{for(const c of box.querySelectorAll('input[data-no]'))c.checked=true});mk('Ни одного',()=>{for(const c of box.querySelectorAll('input[data-no]'))c.checked=false});
  box.appendChild(head);
- const vis=RH.groups.filter(g=>g.last>=d1&&g.start<=d2);if(!vis.length){const e=document.createElement('div');e.className='cap';e.textContent='За выбранный период обходов нет. Самый ранний в истории: '+(RH.groups[0]?RH.groups[0].label:'нет')+'.';box.appendChild(e)}
+ const vis=RH.groups.slice(-10);
  for(const g of vis.slice().reverse()){const a=new Date(g.start),b=new Date(g.last);const same=ruDate(a)===ruDate(b);
   const l=document.createElement('label');l.style.cssText='display:flex;gap:8px;align-items:center;color:var(--ink);padding:4px 0;border-bottom:1px solid var(--line)';
-  l.innerHTML='<input type="checkbox" data-no="'+g.no+'" style="width:auto;min-height:0" checked><span><b>Обход '+g.label+'</b><br><span style="font-size:13px;color:var(--mut)">'+p2(a.getHours())+':'+p2(a.getMinutes())+' – '+p2(b.getHours())+':'+p2(b.getMinutes())+' · насосов '+g.items.length+' из '+total+'</span></span>';
+  l.innerHTML='<input type="checkbox" data-no="'+g.no+'" style="width:auto;min-height:0"'+(g===vis[vis.length-1]?' checked':'')+'><span><b>Обход '+g.label+'</b><br><span style="font-size:13px;color:var(--mut)">'+p2(a.getHours())+':'+p2(a.getMinutes())+' – '+p2(b.getHours())+':'+p2(b.getMinutes())+' · насосов '+g.items.length+' из '+total+'</span></span>';
   box.appendChild(l)}}
 function runReport(){if(!RH)return;const sel=new Set([...$('rList').querySelectorAll('input[data-no]:checked')].map(c=>+c.dataset.no));
  if(!sel.size){$('rMsg').textContent='Отметьте хотя бы один обход.';return}
@@ -1225,9 +1223,9 @@ function saveReport(){if(!REP)return;const blob=reportXlsx(REP);const name='Repo
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove()}
 function initReport(){const st=LS.get('gp_rep',null);const today=new Date(),wk=new Date(Date.now()-7*864e5);const iso=d=>d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate());
  $('rSite').innerHTML=Object.keys(REP_SITES).map(k=>'<option value="'+k+'">'+k+' · '+REP_SITES[k]+'</option>').join('');
- $('rSite').value=(st&&st.site)||'BOZ';$('rFrom').value=iso(wk);$('rTo').value=iso(today);
+ $('rSite').value=(st&&st.site)||'BOZ';
  $('rFindB').onclick=()=>{if(!S||!S.token){alert('Сначала войдите.');return}loadRounds()};$('rRunB').onclick=runReport;$('rRunB').disabled=true;$('rXlsB').onclick=saveReport;$('rXlsB').disabled=true;
- $('rFrom').onchange=$('rTo').onchange=()=>{if(RH)drawRoundList()};$('rSite').onchange=()=>{RH=null;REP=null;$('rList').textContent='';$('rTable').textContent='';$('rRunB').disabled=true;$('rXlsB').disabled=true}}
+ $('rSite').onchange=()=>{RH=null;REP=null;$('rList').textContent='';$('rTable').textContent='';$('rRunB').disabled=true;$('rXlsB').disabled=true}}
 initReport();
 
 
