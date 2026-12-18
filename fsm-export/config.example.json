@@ -1,0 +1,41 @@
+{
+  "_comment": "Скопируйте в config.json и заполните по тестовому аккаунту FSM. Токен здесь НЕ храним — он передаётся ключом --token и живёт только в памяти.",
+
+  "cluster_url": "https://eu.fsm.cloud.sap",
+  "account": "ЗАПОЛНИТЬ_имя_тенанта",
+  "company": "ЗАПОЛНИТЬ_company",
+
+  "client_header_id": "goplant-fsm-export",
+  "client_header_version": "0.1",
+
+  "dto_versions": {
+    "Equipment": 24,
+    "ServiceCall": 25,
+    "Activity": 28,
+    "Attachment": 16,
+    "UdfValue": 11
+  },
+
+  "equipment_match_field": "externalId",
+  "equipment_tag_prefix": "",
+
+  "udf": {
+    "operating_hours": "GOPLANT_OPERATING_HOURS"
+  },
+
+  "defaults": {
+    "serviceCall_type": "",
+    "serviceCall_status": "",
+    "problemTypeCode": "",
+    "businessPartner": ""
+  },
+
+  "oauth": {
+    "_comment": "Вариант B (password-грант). Для варианта A всё это не нужно — только --token.",
+    "grant_type": "password",
+    "client_id": "",
+    "client_secret": "",
+    "username": "",
+    "password_env": "FSM_PASSWORD"
+  }
+}

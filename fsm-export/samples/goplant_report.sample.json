@@ -1,0 +1,52 @@
+[
+  {
+    "pumpTag": "TEST_332",
+    "site": "TEST",
+    "roundId": 100332,
+    "measureTime": "2026-12-15T08:30:00",
+    "operatingHours": 1234,
+    "measurements": {
+      "nde_bearing_rms_mm_s": 3.2,
+      "nde_bearing_accel_ge": 1.1,
+      "de_bearing_rms_mm_s": 5.6,
+      "de_bearing_accel_ge": 4.8,
+      "nde_bearing_temp_c": 72,
+      "de_bearing_temp_c": 95,
+      "gland_seal": "High leakage",
+      "slurry_pressure": 3.1,
+      "gland_water_pressure": 2.9,
+      "flow": 120,
+      "labyrinth": "Add",
+      "belts": "Check tension",
+      "performance": "Alarm"
+    },
+    "comments": "DE подшипник греется, вибрация растёт",
+    "photos": [
+      { "fileName": "de_bearing.jpg", "title": "DE подшипник", "path": "" }
+    ]
+  },
+  {
+    "pumpTag": "TEST_341",
+    "site": "TEST",
+    "roundId": 100341,
+    "measureTime": "2026-12-15T09:10:00",
+    "operatingHours": 980,
+    "measurements": {
+      "nde_bearing_rms_mm_s": 1.8,
+      "nde_bearing_accel_ge": 0.6,
+      "de_bearing_rms_mm_s": 2.1,
+      "de_bearing_accel_ge": 0.9,
+      "nde_bearing_temp_c": 55,
+      "de_bearing_temp_c": 58,
+      "gland_seal": "",
+      "slurry_pressure": 3.0,
+      "gland_water_pressure": 5.4,
+      "flow": 130,
+      "labyrinth": "",
+      "belts": "",
+      "performance": "In working condition"
+    },
+    "comments": "Насос в норме",
+    "photos": []
+  }
+]
