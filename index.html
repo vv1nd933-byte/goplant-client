@@ -740,9 +740,23 @@ function newDraft(formRec,assetID){
  const f=clone(formRec);for(const p of f.pages||[])for(const s of p.steps||[])if(s.answer==null)s.answer={};
  return{isNew:true,forms:[f],assetID:String(assetID||0),created:utcNow(),draftID:instanceId(),formDefinitionID:formId(formRec),name:formName(formRec),responses:[],selectedAsset:null,selectedAssetID:Number(assetID)||0};
 }
+// The form of a started round may have been republished since: the server gives the new
+// version a new formDefinitionID. Take the current id from the freshly synced round, else
+// the newest loaded form with the same name, and remember it in the local round.
+function elForm(w,el){
+ let f=byId(C.forms,formId,elFormId(el));if(f)return f;
+ const r=(C.rounds||[]).find(x=>String(roundId(x))===String(roundId(w.round)));
+ const v=r&&(r.variants||[]).find(x=>String(x.variantId)===String(w.round.variantId));
+ const cur=v&&(v.elements||[]).find(x=>x.elementType===el.elementType&&String(x.elementId)===String(el.elementId)&&(x.position==null||el.position==null||x.position===el.position));
+ if(cur)f=byId(C.forms,formId,elFormId(cur));
+ if(!f){const nm=el.elementType==='form'?null:el.associatedName;
+  if(nm)f=(C.forms||[]).filter(x=>formName(x)===nm).sort((a,b)=>Number(formId(b))-Number(formId(a)))[0]||null}
+ if(f){const id=Number(formId(f));if(el.elementType==='form')el.elementId=id;else{el.actualFormID=id;el.associatedId=id}saveWork()}
+ return f;
+}
 function openElement(i){
  const w=W[view.roundKey];const el=w.round.variants[0].elements[i];w.drafts=w.drafts||{};
- const f=byId(C.forms,formId,elFormId(el));
+ const f=elForm(w,el);
  if(!f){alert('Форма '+elFormId(el)+' не найдена в загруженных данных. Нажмите «Обновить с сервера».');return}
  const d=newDraft(f,elAssetId(el));const saved=w.drafts[el.Id];
  if(saved){d.draftID=saved.draftID;d.created=saved.created||d.created;d.__start=saved.start;for(const [,s] of stepsOf(d))if(saved.answers[s.ID])s.answer=saved.answers[s.ID]}else d.__start=utcNow();
