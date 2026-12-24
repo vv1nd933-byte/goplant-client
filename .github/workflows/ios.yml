@@ -1,0 +1,32 @@
+name: iPhone app
+on:
+  push:
+    paths: [index.html, 'ios/**', .github/workflows/ios.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: ios/build.sh iphoneos & a=$!; ios/build.sh iphonesimulator; wait $a
+      - uses: actions/upload-artifact@v4
+        with: {name: GoPlant-ipa, path: build/GoPlant.ipa, if-no-files-found: error}
+      - name: Try it in the simulator with a fake sensor
+        run: |
+          node ios/test/fake-sensor.js > sensor.log & 
+          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;print([d["udid"] for r,l in json.load(sys.stdin)["devices"].items() if "iOS" in r for d in l if d["name"].startswith("iPhone")][-1])')
+          xcrun simctl bootstatus "$id" -b
+          xcrun simctl install "$id" build/iphonesimulator/Payload/GoPlant.app
+          SIMCTL_CHILD_GP_SENSOR_HOST=127.0.0.1 SIMCTL_CHILD_GP_TEST_SCRIPT="$PWD/ios/test/sim.js" \
+            xcrun simctl launch --console-pty "$id" app.goplant.client > app.log 2>&1 &
+          for i in $(seq 100); do grep -q GP_TEST app.log && break; sleep 2; done
+          xcrun simctl io "$id" screenshot sim.png || true
+          grep GP_TEST app.log || { tail -50 app.log sensor.log; exit 1; }
+          grep -q PASS app.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: simulator, path: "sim.png\n*.log"}

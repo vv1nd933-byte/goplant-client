@@ -1,0 +1,54 @@
+// End-to-end check of the bump-test tab in Chromium: node ios/test/bump.test.js
+// The iPhone socket bridge is replaced by a Node socket, the sensor by fake-sensor.js.
+const {chromium}=require('playwright'),net=require('net'),fs=require('fs'),path=require('path'),assert=require('assert'),os=require('os');
+const {spawn,execFileSync}=require('child_process');
+(async()=>{
+ const env={...process.env,PORT:'11951',PERIOD:'2.9'},srv=spawn('node',[path.join(__dirname,'fake-sensor.js')],{env});let log='';srv.stdout.on('data',d=>log+=d);
+ const br=await chromium.launch(),errors=[];
+ try{
+ const ctx=await br.newContext({viewport:{width:390,height:844},acceptDownloads:true,timezoneId:'Asia/Almaty'}),pg=await ctx.newPage();
+ pg.on('pageerror',e=>errors.push(e.message));pg.on('dialog',d=>d.accept());
+ await ctx.route(/^https?:/,r=>r.request().url().startsWith('http://app.test/')?r.fulfill({body:fs.readFileSync(path.join(__dirname,'../../index.html')),contentType:'text/html'}):r.abort());
+ let s=null;
+ await ctx.exposeFunction('nativeMsg',m=>{
+  if(m.op==='open'){assert.equal(m.host+':'+m.port,'192.168.4.1:11050');s=net.connect(11951,'127.0.0.1');s.on('data',d=>pg.evaluate(b=>wiserTcp.data(b),d.toString('base64')).catch(()=>{}))}
+  else if(m.op==='send')s.write(Buffer.from(m.data,'base64'));else s.destroy()});
+ await ctx.addInitScript(()=>{document.addEventListener('click',e=>{if(e.target.download)window.savedAs=e.target.download},true);window.webkit={messageHandlers:{wiser:{postMessage:m=>nativeMsg(m)}}}});
+ const text=id=>pg.textContent('#'+id),has=(id,re,t=30000)=>pg.waitForFunction(([i,r])=>new RegExp(r).test(document.getElementById(i).textContent),[id,re],{timeout:t});
+ await pg.goto('http://app.test/');await pg.click('#nBt');
+ await pg.click('#bcConn');await has('bcInfo','123456');assert.match(await text('bcInfo'),/±15,1 g/);
+ // calibration: 0.5 fine, 1.4 overload, 0.5 double, 0.45, 0.55 → last three are fine in a row
+ await pg.click('#bfGo');await has('bfHits','зашкалило');assert.match(await text('bfText'),/слабее/);
+ if(process.env.SHOT)await pg.screenshot({path:process.env.SHOT+'-cal.png',fullPage:true});
+ await has('bfText','Ваш удар');
+ // collecting point 2: five good strikes, overloads and doubles are refused
+ await pg.click('#bPic button[data-p="2"]');await pg.click('#bpGo');
+ const seen=new Set(),t0=Date.now();
+ while(Date.now()-t0<60000){const t=await text('bpMsg');if(/зашкалило/.test(t))seen.add('over');if(/отскочил/.test(t))seen.add('double');if(/готова/.test(t))break;await pg.waitForTimeout(100)}
+ assert.match(await text('bpMsg'),/Точка 2 готова/);assert.deepEqual([...seen].sort(),['double','over']);
+ assert.match(await text('bvF'),/6\d?[,0]|59,|60,/);
+ if(process.env.SHOT)await pg.screenshot({path:process.env.SHOT+'-rec.png',fullPage:true});
+ // strikes survive a restart; one is deleted
+ await pg.reload();await has('baText','ударов: 5, точек: 1');await pg.click('#bPic button[data-p="2"]');
+ await pg.click('#bpSlots button:nth-child(3)');await pg.waitForSelector('#bpView:not(.hidden)');await pg.click('#bvDel');await has('baText','ударов: 4');
+ await pg.fill('#bName','Насос 3/1');
+ const [dl]=await Promise.all([pg.waitForEvent('download'),pg.click('#baShare')]),dir=fs.mkdtempSync(path.join(os.tmpdir(),'bump-')),zip=path.join(dir,'a.zip');
+ await dl.saveAs(zip);assert.match(await pg.evaluate(()=>savedAs),/^BumpTest_Насос 3_1_\d{4}-\d\d-\d\d\.zip$/);
+ execFileSync('unzip',['-q',zip,'-d',dir]);const files=fs.readdirSync(dir).filter(f=>f.endsWith('.anl')).sort();
+ assert.deepEqual(files.map(f=>f.slice(0,4)),['P2-1','P2-2','P2-4','P2-5']);
+ for(const f of files){const b=fs.readFileSync(path.join(dir,f)),N=131072;
+  assert.equal(b.length,34+N*8);assert.deepEqual([b[0],b[1],b.readUInt16LE(2),b.readUInt32LE(4),+b.readFloatLE(8).toFixed(4),b.readFloatLE(12),b.readUInt16LE(16),b.readInt32LE(26),b.readInt16LE(30),b.readInt16LE(32)],[102,102,4,48000,.046,100,1,-1,-1,-100]);
+  assert.equal(new Date(b.readDoubleLE(18)*1000).toISOString().slice(0,19).replace('T',' ').replace(/:/g,'-'),f.slice(5,24)); // Asia/Almaty wall time
+  const ch=k=>{let m=0;for(let i=0;i<N;i++)m=Math.max(m,Math.abs(b.readInt16LE(34+(k*N+i)*2)));return m/32768},[x,y,z]=[ch(0),ch(1),ch(2)];
+  assert(z>.4&&z<.6,'z '+z);assert(Math.abs(y/z-.4)<.03,'y '+y);assert(Math.abs(x/z-.2)<.03,'x '+x);
+  let jumps=0;for(let i=1;i<N;i++)if((b.readInt16LE(34+(3*N+i)*2)-b.readInt16LE(34+(3*N+i-1)*2)+1000)%1000!==1)jumps++;assert.equal(jumps,0,'lost samples')}
+ assert.match(fs.readFileSync(path.join(dir,'info.csv'),'utf8'),/"P2-1 .*"2";"1"/);
+ await pg.click('#baNew');await has('baText','Пока нет');
+ // demo never touches real strikes
+ await pg.click('#bcDemo');await pg.click('#bpGo');await has('baText','ударов: 1.*демо');await pg.click('#bpGo');await pg.click('#bcDemo');await has('baText','Пока нет');
+ assert.equal(await pg.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ assert.match(log,/rx 05000100/);assert.match(log,/rx 02000000/);assert.deepEqual(errors,[]);
+ if(process.env.KEEP)fs.cpSync(dir,process.env.KEEP,{recursive:true});
+ console.log('OK');
+ }finally{srv.kill();await br.close()}
+})().catch(e=>{console.error(e);process.exit(1)});
