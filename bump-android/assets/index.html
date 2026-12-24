@@ -147,7 +147,7 @@ window.wiserTcp={
   try{parse()}catch(e){disconnect('Не удалось разобрать ответ датчика: '+e.message)}},
  close(){if(conn&&!conn.demo)disconnect('Связь с датчиком прервалась. Записанные удары сохранены.')},
  fail(t){if(conn&&!conn.demo)disconnect(t)},
- saved(ok){say('baMsg',ok?'Архив сохранён в телефон.':'Архив не сохранён.')}
+ saved(ok){say('baMsg',ok?'Архив сохранён в телефон.':'Архив не сохранён.');$('baMsg').scrollIntoView({block:'nearest'})}
 };
 function parse(){
  let b=conn.buf,at=0;

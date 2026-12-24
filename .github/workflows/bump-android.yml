@@ -22,6 +22,9 @@ jobs:
           arch: x86_64
           profile: pixel_6
           script: bash bump-android/test/device.sh
+      - name: Screens as text, for reviewers without access to artifacts
+        if: always()
+        run: for f in [1-4]-*.png; do convert "$f" -resize 300x -quality 60 s.jpg; echo "SHOT $f $(base64 -w0 s.jpg)"; done
       - run: unzip -l saved.zip && mkdir z && unzip -q saved.zip -d z && head -c 34 "$(ls z/*.anl | head -1)" | xxd && cat z/info.csv
       - uses: actions/upload-artifact@v4
         if: always()
