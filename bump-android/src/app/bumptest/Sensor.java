@@ -39,13 +39,14 @@ final class Sensor {
 
     private final ConnectivityManager networks;
     private final WifiManager wifi;
-    private final WifiManager.WifiLock fast;
+    private final WifiManager.WifiLock fast, awake;
     private final ByteArrayOutputStream received = new ByteArrayOutputStream(); // guarded by itself; emptied by the page
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private volatile int session; // changed on the main thread; grows on every open and close, late callbacks of old sessions are dropped
     private Socket socket;
+    private Network current; // where the socket is
     private ExecutorService writer;
     private ConnectivityManager.NetworkCallback joined;
 
@@ -54,9 +55,16 @@ final class Sensor {
         wifi = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         this.listener = listener;
         // Without the lock the phone's Wi-Fi dozes between packets and the signal comes in late bursts.
-        int mode = Build.VERSION.SDK_INT >= 29 ? 4 /* WIFI_MODE_FULL_LOW_LATENCY */ : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
-        fast = wifi.createWifiLock(mode, "bumptest");
-        fast.setReferenceCounted(false);
+        // Phones without the low latency mode ignore the first lock; there the second one keeps power saving off.
+        fast = lock(4 /* WIFI_MODE_FULL_LOW_LATENCY, API 29 */);
+        awake = lock(WifiManager.WIFI_MODE_FULL_HIGH_PERF);
+    }
+
+    private WifiManager.WifiLock lock(int mode) {
+        if (mode == 4 && Build.VERSION.SDK_INT < 29) mode = WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+        WifiManager.WifiLock lock = wifi.createWifiLock(mode, "bumptest");
+        lock.setReferenceCounted(false);
+        return lock;
     }
 
     /** Everything received since the last call. Called by the page on its own thread. */
@@ -82,7 +90,7 @@ final class Sensor {
                     if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue;
                     Socket found = connect(network, 2);
                     if (found != null) {
-                        opened(id, found);
+                        opened(id, network, found);
                         return;
                     }
                 }
@@ -109,9 +117,25 @@ final class Sensor {
         });
     }
 
+    /** Connects again on the same Wi-Fi, which drops everything the sensor has queued. */
+    void reopen() {
+        final Network network = current;
+        final ConnectivityManager.NetworkCallback keep = joined;
+        joined = null; // close() must not leave the sensor's network
+        close();
+        joined = keep;
+        final int id = session;
+        new Thread("sensor-reconnect") {
+            @Override public void run() {
+                Socket s = network == null ? null : connect(network, 4);
+                if (s != null) opened(id, network, s);
+                else fail(id, "Датчик не отвечает. Подключитесь ещё раз.");
+            }
+        }.start();
+    }
+
     void close() {
         session++;
-        fast.release();
         if (writer != null) {
             // The last command is "stop recording", so it is written before the socket is closed.
             final Socket s = socket;
@@ -124,6 +148,8 @@ final class Sensor {
         }
         socket = null;
         writer = null;
+        fast.release();
+        awake.release();
         if (joined != null) networks.unregisterNetworkCallback(joined);
         joined = null;
     }
@@ -152,7 +178,7 @@ final class Sensor {
                 new Thread("sensor-connect") {
                     @Override public void run() {
                         Socket s = connect(network, 4);
-                        if (s != null) opened(id, s);
+                        if (s != null) opened(id, network, s);
                         else fail(id, "Телефон подключился к сети датчика, но датчик не отвечает. Повторите подключение.");
                     }
                 }.start();
@@ -199,7 +225,7 @@ final class Sensor {
         return null;
     }
 
-    private void opened(final int id, final Socket s) {
+    private void opened(final int id, final Network network, final Socket s) {
         main.post(new Runnable() {
             @Override public void run() {
                 if (id != session) {
@@ -207,8 +233,10 @@ final class Sensor {
                     return;
                 }
                 socket = s;
+                current = network;
                 take(); // leftovers of the previous connection
                 fast.acquire();
+                awake.acquire();
                 writer = Executors.newSingleThreadExecutor();
                 listener.open();
                 read(id, s);

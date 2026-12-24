@@ -140,6 +140,14 @@ public final class MainActivity extends Activity implements Sensor.Listener {
             });
         }
 
+        @JavascriptInterface public void reopen() {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    sensor.reopen();
+                }
+            });
+        }
+
         @JavascriptInterface public void send(String base64) {
             final byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
             runOnUiThread(new Runnable() {

@@ -11,10 +11,10 @@ const {spawn,execFileSync}=require('child_process');
  await ctx.route(/^https?:/,r=>r.request().url().startsWith('http://app.test/')?r.fulfill({body:fs.readFileSync(path.join(__dirname,'../assets/index.html')),contentType:'text/html'}):r.abort());
  let s=null,done;const shared=new Promise(ok=>done=ok);
  await ctx.exposeFunction('nativeMsg',m=>{
-  if(m.op==='open'){s=net.connect(11951,'127.0.0.1');s.on('data',d=>pg.evaluate(b=>{inbox.push(b)},d.toString('base64')).catch(()=>{}));pg.evaluate(()=>wiserTcp.open())}
+  if(m.op==='open'){if(s)s.destroy();s=net.connect(11951,'127.0.0.1');s.on('error',()=>{});s.on('data',d=>pg.evaluate(b=>{inbox.push(b)},d.toString('base64')).catch(()=>{}));pg.evaluate(()=>wiserTcp.open())}
   else if(m.op==='end')done(m)
   else if(m.op==='send')s.write(Buffer.from(m.data,'base64'));else s.destroy()});
- await ctx.addInitScript(()=>{let parts=[],name='';window.inbox=[];window.BumpNative={take:()=>inbox.shift()||'',open:()=>nativeMsg({op:'open'}),send:data=>nativeMsg({op:'send',data}),close:()=>nativeMsg({op:'close'}),
+ await ctx.addInitScript(()=>{let parts=[],name='';window.inbox=[];window.BumpNative={take:()=>inbox.shift()||'',open:()=>nativeMsg({op:'open'}),send:data=>nativeMsg({op:'send',data}),close:()=>nativeMsg({op:'close'}),reopen:()=>{inbox=[];nativeMsg({op:'open'})},
    fileBegin:n=>{name=n;parts=[];return true},filePart:b=>{parts.push(b);return true},fileEnd:how=>nativeMsg({op:'end',how,name,parts})}});
  const text=id=>pg.textContent('#'+id),has=(id,re,t=30000)=>pg.waitForFunction(([i,r])=>new RegExp(r).test(document.getElementById(i).textContent),[id,re],{timeout:t});
  await pg.goto('http://app.test/');
@@ -32,7 +32,10 @@ const {spawn,execFileSync}=require('child_process');
  // point 2: a full record of 20 s; then point 5: two short ones, ended by hand
  const go=()=>pg.click('#bpGo'),pick=p=>pg.click('#bPic button[data-p="'+p+'"]');
  await pick(2);await go();await has('bpGo','Закончить, 3 из 20');await has('bpMsg','Точка 2, замер 1 записан: 20 с, [67] ударов. Предел пробил');
- assert.equal(await text('blGo'),'Остановить сигнал'); // the signal goes on after the record
+ // the signal stops, the chart of the record is shown and nothing starts by itself
+ assert.equal(await text('blGo'),'Смотреть сигнал');assert.equal(await pg.isVisible('#blBox'),false);await has('bvT','Точка 2, замер 1: 20 с');
+ if(process.env.SHOT)await pg.screenshot({path:process.env.SHOT+'-done.png'});
+ const rx=log;await pg.waitForTimeout(1500);assert.equal(log,rx);assert(log.trim().endsWith('02000000'));assert.match(await text('baText'),/замеров: 1,/);
  await pick(5);for(const n of[1,2]){await go();await has('bpGo','Закончить, [2-9]');await has('bpMsg',n>1?'запись, 1 удар\\.':'запись, 2 удара');await go();await has('bpMsg','Точка 5, замер '+n+' записан')}
  await go();await pg.waitForTimeout(300);await go();await has('bpMsg','короче секунды');
  await pg.click('#bpSlots button:nth-child(1)');await has('bvF','60,');await has('bvT','2 удара');

@@ -30,7 +30,7 @@ label{font-size:13px;color:var(--mut)}
 #blHit b{flex:none;font-size:28px;line-height:1.1;white-space:nowrap}
 #blHit.good{background:var(--good);border-color:var(--good);color:#fff}#blHit.warn{background:#ffd84a;border-color:var(--warn)}#blHit.crit{background:var(--crit);border-color:var(--crit);color:#fff}
 #blHits{margin-top:8px;font-size:14px;gap:6px}#blHits:empty{display:none}
-#blBox i{font-style:normal;font-weight:700}button.small{min-height:40px;padding:4px 10px;font-size:14px}
+#blBox i,#bpView i{font-style:normal;font-weight:700}button.small{min-height:40px;padding:4px 10px;font-size:14px}
 #bPic{position:relative;margin-top:10px;border-radius:10px;overflow:hidden;background:#303030}#bPic img{display:block;width:100%}
 #bPic button{position:absolute;width:44px;height:44px;min-height:0;padding:0;transform:translate(-50%,-50%);border-radius:50%;background:#fff;color:#101418;border:3px solid #fff;line-height:1;font-size:17px}
 #bPic button small{display:block;font-size:11px;font-weight:400;margin-top:1px}
@@ -54,6 +54,7 @@ label{font-size:13px;color:var(--mut)}
   <button id="bcDemo" class="sec">Демо</button>
  </div>
  <div class="info" id="bcInfo"></div>
+ <button id="bcRate" class="sec small hidden" style="margin-top:8px"></button>
  <div class="cap"><span id="bcMsg" role="status">Включите датчик и Wi-Fi на телефоне, затем нажмите «Подключить датчик». Телефон сам предложит сеть EIWISER.</span></div>
 </section>
 
@@ -73,10 +74,11 @@ label{font-size:13px;color:var(--mut)}
   <canvas id="blS" style="height:170px" aria-label="Живой спектр"></canvas>
  </div>
  <div id="bpView" class="hidden">
-  <div class="cap"><span id="bvT"></span><button id="bvDel" class="sec">Удалить замер</button></div>
-  <canvas id="bvW" style="height:120px" aria-label="Сигнал замера"></canvas>
+  <div class="cap"><span><span id="bvT"></span> <i style="color:#1240e0">X</i> <i style="color:#b35c00">Y</i> <i style="color:#0a7d5c">Z</i></span></div>
+  <canvas id="bvW" style="height:200px" aria-label="Сигнал замера"></canvas>
   <div class="cap"><span>Отклик после ударов, 5–500 Гц</span><span id="bvF"></span></div>
   <canvas id="bvS" style="height:150px" aria-label="Спектр отклика"></canvas>
+  <div class="row" style="margin-top:8px"><button id="bvDel" class="sec">Удалить замер</button></div>
  </div>
 </section>
 
@@ -96,10 +98,10 @@ label{font-size:13px;color:var(--mut)}
 // provides the socket and files as window.BumpNative and calls window.wiserTcp back.
 // Files are written the way WiSER Vibe 2.19.8 does it: 34-byte header, channels X, Y, Z, R one after another.
 const $=id=>document.getElementById(id);
-const RATE=48000,LIMIT=32768;
-const MAX_SEC=20,QUIET=24000;               // one measurement is a record of up to 20 s; a new stream needs 0.5 s of silence before the first strike
+const LIMIT=32768;
+const MAX_SEC=20,QUIET=.5;               // one measurement is a record of up to 20 s; a new stream needs 0.5 s of silence before the first strike
 const GOOD=.7,WEAK=.1,SLOTS=5;             // parts of the sensor limit
-const QUICK=2400,SPAN=600;                 // a strike is judged after 50 ms; the live chart holds 600 windows of 5 ms
+const QUICK=.05,SPAN=600;                 // a strike is judged after 50 ms; the live chart holds 600 windows of 5 ms
 const POINTS=[[50.8,71.6],[33.6,70],[12.3,62.6],[18.4,28.6],[45.4,32.7],[60.6,38.1]]; // % of the picture
 const get=(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}};
 const set=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
@@ -110,7 +112,9 @@ const app=window.BumpNative;
 let conn=null;      // {demo,ready,version,serial,battery,cal,buf,timer}
 let mode=null;      // null | 'live' (signal only) | 'rec' (signal and saving strikes)
 let rec=null,point=1,shown=null,hits=[],busy=false,sharing=false;
-let full=get('bt_full',true),range=get('bt_range',500);   // chart scale up to the sensor limit; spectrum width, Hz
+let full=get('bt_full',true),range=get('bt_range',500);
+let RATE=get('bt_rate',48000)===24000?24000:48000;   // samples a second; 24000 halves the traffic when Wi-Fi cannot keep up
+// chart scale up to the sensor limit; spectrum width, Hz
 let real=new Map(),demo=new Map();
 const metas=()=>conn&&conn.demo?demo:real;   // demo strikes never mix with real ones
 const key=(p,s)=>p+'-'+s;
@@ -139,7 +143,8 @@ function connect(){
  unlock();conn={demo:false,ready:false,version:0,cal:.045,buf:new Uint8Array(0)};
  say('bcMsg','Ищу датчик…');app.open();draw()}
 function disconnect(text){const c=conn;if(!c)return;if(mode)stop();clearTimeout(c.timer);clearInterval(c.pull);clearInterval(c.play);conn=null;rec=null;shown=null;if(!c.demo)app.close();say('bcMsg',text);draw()}
-function ready(){if(conn.ready)return;conn.ready=true;clearTimeout(conn.timer);say('bcMsg','Датчик подключён.');start('live');look('bpSlots')}
+function ready(){if(conn.again){conn.again=false;conn.wait=false;clearTimeout(conn.timer);if(mode)stream();return}
+ if(conn.ready)return;conn.ready=true;clearTimeout(conn.timer);say('bcMsg','Датчик подключён.');start('live');look('bpSlots')}
 
 window.wiserTcp={
  // The page takes the bytes when it is ready for them: pushed calls would queue up and the chart would lag behind.
@@ -176,7 +181,8 @@ function frame(cmd,p){
  else if(cmd===9&&p.length>=4){const c=v.getFloat32(0,true);if(c>0&&c<10){conn.cal=c;info()}}}
 // First half of a block holds pairs Y,X; second half pairs R,Z.
 function samples(p){
- if(!mode||!rec)return;
+ if(conn.wait){conn.last=Date.now();return}
+ conn.last=Date.now();if(!mode||!rec)return;
  const n=p.length/8,v=new DataView(p.buffer,p.byteOffset,p.length),c=[0,1,2,3].map(()=>new Int16Array(n));
  for(let i=0;i<n;i++){c[1][i]=v.getInt16(i*4,true);c[0][i]=v.getInt16(i*4+2,true);c[3][i]=v.getInt16(p.length/2+i*4,true);c[2][i]=v.getInt16(p.length/2+i*4+2,true)}
  rec.push(c)}
@@ -193,13 +199,13 @@ class Recorder{
   while(this.done+this.win<=this.n)this.window();
   if(!this.t0)this.t0=performance.now()-n/RATE*1000;
   const h=this.hit;
-  if(h!=null&&this.n>=h+QUICK){this.hit=null;this.tail=h+RATE*.25;this.onHit(this.cut(h-4800,4800+QUICK),4800,h)} // a bounce within 0.25 s is the same strike
+  if(h!=null&&this.n>=h+QUICK*RATE){this.hit=null;this.tail=h+RATE*.25;const b=RATE/10;this.onHit(this.cut(h-b,b+QUICK*RATE),b,h)} // a bounce within 0.25 s is the same strike
   const k=this.kept;
   if(k&&k.len<k.max){const m=Math.min(n,k.max-k.len);k.parts.push(m<n?c.map(x=>x.slice(0,m)):c);k.len+=m;if(k.len===k.max)this.onFull()}}
  record(){this.kept={from:this.n,len:0,max:MAX_SEC*RATE,parts:[],hits:[],at:Date.now()}}
  // Channels one after another, as in the file.
  end(){const k=this.kept;this.kept=null;const d=new Int16Array(k.len*4);let o=0;for(const p of k.parts){for(let c=0;c<4;c++)d.set(p[c],c*k.len+o);o+=p[0].length}k.parts=null;return{...k,data:d}}
- lag(){return this.t0?Math.max(0,performance.now()-this.t0-this.n/RATE*1000):0} // how far the signal on the screen is behind, ms
+ lag(){return this.t0?Math.max(0,performance.now()-this.t0-this.n/this.win*5):0} // how far the signal on the screen is behind, ms
  window(){const s=this.done,w=this.win,mean=[0,0,0],lo=[],hi=[];let e=0,wrapped=false;this.done+=w;
   for(let k=0;k<3;k++){let a=1e9,b=-1e9;for(let i=0;i<w;i++){const v=this.ring[k][(s+i)%this.size],step=v-this.last[k];mean[k]+=v;
     if(Math.abs(step)>LIMIT){this.shift[k]-=Math.sign(step)*2*LIMIT;wrapped=true}this.last[k]=v;const t=v+this.shift[k];if(t<a)a=t;if(t>b)b=t}
@@ -209,7 +215,7 @@ class Recorder{
   if(!this.base)this.base=mean.slice();
   for(let k=0;k<3;k++)for(let i=0;i<w;i++){const d=this.ring[k][(s+i)%this.size]-this.base[k];e+=d*d}
   const lv=Math.sqrt(e/w),L=this.levels,at=s/w;if(at%10===0&&L.length)this.noise=L.slice().sort((a,b)=>a-b)[L.length>>1];
-  if(this.hit==null&&s>=QUIET&&s>=this.tail&&lv>=Math.max(this.floor,this.noise*10)&&lv>=4*L[L.length-4])this.hit=s;
+  if(this.hit==null&&s>=QUIET*RATE&&s>=this.tail&&lv>=Math.max(this.floor,this.noise*10)&&lv>=4*L[L.length-4])this.hit=s;
   if(this.hit==null)for(let k=0;k<3;k++)this.base[k]+=.01*(mean[k]-this.base[k]);
   L.push(lv);if(L.length>200)L.shift()}
 }
@@ -232,14 +238,34 @@ const times=k=>k>=5?'намного':'примерно в '+num(Math.max(1.1,k))
 function start(m){
  if(!conn||!conn.ready||busy)return;unlock();
  if(m==='rec'&&free(point)<0)return;
- if(!mode){alive();rec=new Recorder(conn.cal,judge,()=>finish());
-  if(conn.demo)play();else if(conn.version>=3)send(5,0,1,0);else if(conn.version===2)send(1,0,0,0);else send(1);
-  const c=conn;c.watch=setInterval(()=>{if(Date.now()-c.seen>4000)disconnect('Датчик перестал присылать данные. Подключитесь ещё раз.')},1000);
-  requestAnimationFrame(live)}
+ const c=conn,off=!mode,late=m==='rec'&&!off&&rec.lag()>300;
+ if(off){alive();c.watch=setInterval(()=>{if(Date.now()-c.seen>4000)disconnect('Датчик перестал присылать данные. Подключитесь ещё раз.')},1000);requestAnimationFrame(live)}
  mode=m;shown=null;
- if(m==='rec'){clearHits();rec.record()}
+ if(m==='rec'){clearHits();if(!off&&!late&&!c.wait)rec.record()}
+ if(off&&!c.streamed)stream();else if(off||late)restart(); // stream() begins the record itself
  draw()}
-function stop(){if(!mode)return;if(mode==='rec')finish();mode=null;rec=null;clearInterval(conn.watch);clearInterval(conn.play);if(!conn.demo)conn.version>=2?send(2,0,0,0):send(2);clearHits();draw()}
+function stream(){
+ conn.streamed=true;rec=new Recorder(conn.cal,judge,()=>finish());if(mode==='rec')rec.record();
+ if(conn.demo)play();else if(conn.version>=3)send(5,RATE===24000?2:0,1,0);else if(conn.version===2)send(1,0,0,0);else send(1)}
+const halt=()=>{if(!conn.demo)conn.version>=2?send(2,0,0,0):send(2)};
+// Starts the stream anew without the data that got stuck on the way: stops it, waits for silence and, if the sensor
+// keeps sending what it has queued, reconnects.
+function restart(){
+ const c=conn;if(c.demo){stream();return}
+ rec=new Recorder(c.cal,judge,()=>finish());halt();const job=c.job=(c.job||0)+1,t=c.last=Date.now();c.wait=true;
+ const look=()=>{if(conn!==c||c.job!==job)return;if(!mode){c.wait=false;return}alive();
+  if(Date.now()-c.last>200){c.wait=false;stream();return}
+  if(Date.now()-t<1200){setTimeout(look,40);return}
+  c.version=0;c.buf=new Uint8Array(0);c.again=true;clearInterval(c.pull);clearTimeout(c.timer);app.reopen()};
+ look()}
+// The queue grows when the sensor sends faster than Wi-Fi carries. In the live mode it is thrown away.
+function catchUp(){
+ const sec=(performance.now()-rec.t0)/1000,part=rec.n/RATE/sec;
+ if(part<.97&&RATE===48000&&conn.version>=3){setRate(24000);say('bpMsg','Wi-Fi не успевает за датчиком. Перешёл на 24 кГц, для бамп-теста этого хватает.')}
+ else if(part<.97)say('bpMsg','Wi-Fi не успевает за датчиком. Поднесите телефон ближе к нему.');
+ restart()}
+function setRate(v){RATE=v;set('bt_rate',v)}
+function stop(){if(!mode)return;if(mode==='rec'){finish();return}mode=null;rec=null;clearInterval(conn.watch);clearInterval(conn.play);halt();clearHits();draw()}
 // Strikes, buttons, verdict and both charts fit one phone screen when it starts at the strike slots.
 const look=id=>$(id).scrollIntoView({block:'start',behavior:'smooth'});
 function clearHits(){hits=[];verdict()}
@@ -261,30 +287,36 @@ function verdict(){
 const free=p=>{for(let s=1;s<=SLOTS;s++)if(!metas().has(key(p,s)))return s;return-1};
 const plural=(n,a,b,c)=>n+' '+(n%10===1&&n%100!==11?a:n%10>1&&n%10<5&&(n%100<10||n%100>20)?b:c);
 const strikes=n=>plural(n,'удар','удара','ударов');
-// Ends the measurement and saves it into the first free place of the point; the live signal goes on.
+// Ends the measurement, stops the signal, saves the record into the first free place of the point and shows its chart.
+// The next measurement starts only by the button.
+function close(){
+ const k=rec.kept;if(!k){mode='live';stop();say('bpMsg','Сбор отменён.');return}
+ const want=Math.min(k.max,Math.floor((Date.now()-k.at)/1000*RATE));
+ if(want-k.len<RATE*.3)finish();else{k.max=want;k.closing=true}} // the last strikes are still on the way
 async function finish(){
- const k=rec.end(),cn=conn,pt=point,s=free(pt);mode='live';verdict();
+ if(!rec.kept){mode='live';stop();return}
+ const k=rec.end(),cn=conn,pt=point,s=free(pt);mode='live';stop();
  if(k.len<RATE){say('bpMsg','Запись короче секунды, не сохраняю.');draw();return}
  busy=true;draw();say('bpMsg','Сохраняю…');
  try{
   const good=k.hits.filter(h=>!h.over),top=k.hits.reduce((a,h)=>!a||h.part>a.part?h:a,null)||measure([0,1,2,3].map(c=>k.data.subarray(c*k.len,(c+1)*k.len)),RATE/2,cn.cal);
-  const m={id:key(pt,s),point:pt,slot:s,at:k.at,rate:RATE,cal:cn.cal,serial:cn.serial||0,len:k.len,hits:k.hits,g:top.g,part:top.part,over:k.hits.some(h=>h.over),axis:top.axis,peaks:k.hits.length?spectrum(k.data,k.len,k.hits).peaks:[],demo:cn.demo};
-  await put(m,k.data);
+  const m={id:key(pt,s),point:pt,slot:s,at:k.at,rate:RATE,cal:cn.cal,serial:cn.serial||0,len:k.len,hits:k.hits,g:top.g,part:top.part,over:k.hits.some(h=>h.over),axis:top.axis,peaks:k.hits.length?spectrum(k.data,k.len,k.hits,RATE).peaks:[],demo:cn.demo};
+  await put(m,k.data);shown=m.id;
   let t='Точка '+pt+', замер '+s+' записан: '+Math.round(k.len/RATE)+' с, '+strikes(k.hits.length)+'.';
   if(!k.hits.length)t+=' Ударов не видно, проверьте датчик.';else if(!good.length)t+=' Все удары пробили предел, лучше повторить слабее.';else if(m.over)t+=' Предел пробили: '+strikes(k.hits.length-good.length)+'.';
   t+=free(pt)<0?' Выберите следующую точку.':' Можно сделать ещё замер или выбрать другую точку.';say('bpMsg',t)
  }catch(e){beep(false);say('bpMsg','Не удалось сохранить замер: '+e.message)}
- busy=false;draw()}
+ busy=false;draw();show();look('bpSlots')}
 
 // ---------------- response spectrum
 function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
  for(let len=2;len<=n;len<<=1){const h=len>>1,wr=new Float64Array(h),wi=new Float64Array(h);for(let k=0;k<h;k++){wr[k]=Math.cos(-2*Math.PI*k/len);wi[k]=Math.sin(-2*Math.PI*k/len)}
   for(let i=0;i<n;i+=len)for(let k=0;k<h;k++){const a=i+k,b=a+h,x=re[b]*wr[k]-im[b]*wi[k],y=re[b]*wi[k]+im[b]*wr[k];re[b]=re[a]-x;im[b]=im[a]-y;re[a]+=x;im[a]+=y}}}
-// Up to 500 Hz only: every 16 samples are averaged first, which leaves 1500 Hz of bandwidth.
-function spectrum(data,len,hits){
+// Up to 500 Hz only: samples are averaged down to 3000 a second first.
+function spectrum(data,len,hits,rate){
 // The response after every strike is added up; strikes beyond the limit are left out unless there are no others.
- const D=16,N=8192,fs=RATE/D,top=Math.ceil(500*N/fs),pw=new Float64Array(top+1),use=hits.some(h=>!h.over)?hits.filter(h=>!h.over):hits;
- for(const h of use){const from=h.at+RATE/50,next=Math.min(len,...hits.filter(q=>q.at>h.at).map(q=>q.at-RATE/50)),m=Math.min(N,Math.floor((next-from)/D));if(m<300)continue;
+ const D=rate/3000,N=8192,fs=rate/D,top=Math.ceil(500*N/fs),pw=new Float64Array(top+1),use=hits.some(h=>!h.over)?hits.filter(h=>!h.over):hits;
+ for(const h of use){const from=h.at+rate/50,next=Math.min(len,...hits.filter(q=>q.at>h.at).map(q=>q.at-rate/50)),m=Math.min(N,Math.floor((next-from)/D));if(m<300)continue;
   for(let k=0;k<3;k++){const re=new Float64Array(N),im=new Float64Array(N),o=k*len;let mid=0;for(let i=from;i<from+m*D;i++)mid+=data[o+i];mid/=m*D;
    for(let i=0;i<m;i++){let s=0;for(let j=0;j<D;j++)s+=data[o+from+i*D+j]-mid;re[i]=s/D*Math.exp(-3*i/fs)}
    fft(re,im);for(let i=0;i<=top;i++)pw[i]+=re[i]*re[i]+im[i]*im[i]}}
@@ -303,9 +335,12 @@ let drawn=0,specAt=0;
 function live(t){
  if(!mode)return;requestAnimationFrame(live);if(t-drawn<30)return;drawn=t; // up to 30 frames a second
  wave();if(t-specAt>200){specAt=t;liveSpectrum();progress()}}
+let infoAt=0;
 function progress(){
- const l=rec.lag();say('blLag','Сигнал, 3 с'+(l>150?', отстаёт на '+num(l/1000)+' с':'')+':');
- const k=rec.kept;if(k){say('bpGo','Закончить, '+Math.floor(k.len/RATE)+' из '+MAX_SEC+' с');say('bpMsg','Точка '+point+': идёт запись, '+strikes(k.hits.length)+'.')}}
+ const l=rec.lag(),t1=performance.now();say('blLag','Сигнал, 3 с'+(l>150?', отстаёт на '+num(l/1000)+' с':'')+':');
+ if(l>1000&&mode==='live'&&!busy&&!conn.wait&&!conn.demo){catchUp();return}
+ if(t1-infoAt>1000){infoAt=t1;info()}
+ const k=rec.kept;if(k){const sec=Math.floor((Date.now()-k.at)/1000),rest=k.closing||sec>=MAX_SEC;$('bpGo').disabled=rest;say('bpGo',rest?'Принимаю остаток, '+Math.floor(k.len/RATE)+' с':'Закончить, '+sec+' из '+MAX_SEC+' с');say('bpMsg','Точка '+point+': идёт запись, '+strikes(k.hits.length)+'.')}}
 function wave(){plot($('blW'),(x,w,h)=>{
  const lim=LIMIT*conn.cal/100,g=conn.cal/100,L=rec.lo,H=rec.hi;let top=lim*1.2;
  if(!full){top=.02;for(let i=0;i<L.length;i++)for(let k=0;k<3;k++)top=Math.max(top,-(L[i][k]-rec.base[k])*g,(H[i][k]-rec.base[k])*g);top*=1.1}
@@ -316,7 +351,7 @@ function wave(){plot($('blW'),(x,w,h)=>{
  x.fillStyle=INK;x.font='12px system-ui';if(top<=lim)x.fillText('±'+num(top,2)+' g',4,14)})}
 // Amplitude spectrum of the latest samples, all three axes together. Averaging D samples keeps the FFT small.
 function liveSpectrum(){
- const N=4096,D=range<=500?16:range<=2000?4:1,len=N*D;if(rec.n<len)return;
+ const N=4096,D=Math.max(1,(range<=500?16:range<=2000?4:1)*RATE/48000),len=N*D;if(rec.n<len)return;
  const c=rec.cut(rec.n-len,len),fs=RATE/D,hz=fs/N,top=Math.floor(range/hz),pw=new Float64Array(top+1),lo=Math.max(2,Math.ceil(5/hz));
  for(let k=0;k<3;k++){const re=new Float64Array(N),im=new Float64Array(N);for(let i=0;i<N;i++){let q=0;for(let j=0;j<D;j++)q+=c[k][i*D+j]-rec.base[k];re[i]=q/D*(.5-.5*Math.cos(2*Math.PI*i/N))}
   fft(re,im);for(let i=lo;i<=top;i++)pw[i]+=re[i]*re[i]+im[i]*im[i]}
@@ -333,19 +368,24 @@ async function show(){
  const m=shown&&metas().get(shown);$('bpView').classList.toggle('hidden',!m);if(!m)return;
  let d;try{d=await load(m)}catch(e){say('bpMsg','Не удалось открыть замер: '+e.message);return}
  if(shown!==m.id)return;
- say('bvT','Точка '+m.point+', замер '+m.slot+': '+num(m.len/RATE,0)+' с, '+strikes(m.hits.length)+', самый сильный '+num(m.g)+' g ('+pct(m.part)+')');
+ say('bvT','Точка '+m.point+', замер '+m.slot+': '+num(m.len/m.rate,0)+' с, '+strikes(m.hits.length)+', самый сильный '+num(m.g)+' g ('+pct(m.part)+')');
  say('bvF',m.peaks.length?'Пики: '+m.peaks.map(v=>num(v)).join('; ')+' Гц':'');
- plot($('bvW'),(x,w,h)=>{const n=m.len,mid=[0,1,2].map(k=>median(d.subarray(k*n,k*n+Math.min(n,4800)))),top=Math.min(LIMIT,m.g/(m.cal/100))*1.1;
+ plot($('bvW'),(x,w,h)=>{const n=m.len,mid=[0,1,2].map(k=>median(d.subarray(k*n,k*n+Math.min(n,2400)))),top=Math.min(LIMIT,m.g/(m.cal/100))*1.1;
   for(let k=0;k<3;k++){x.strokeStyle=AXES[k];x.beginPath();for(let i=0;i<w;i++){let lo=1e9,hi=-1e9;for(let j=Math.floor(i*n/w);j<(i+1)*n/w&&j<n;j++){const v=d[k*n+j]-mid[k];if(v<lo)lo=v;if(v>hi)hi=v}x.moveTo(i,h/2-hi/top*h/2);x.lineTo(i,h/2-lo/top*h/2+.5)}x.stroke()}
-  const t=num(n/RATE,0)+' с';x.fillText(t,w-x.measureText(t).width-4,h-6)});
- plot($('bvS'),(x,w,h)=>{if(!m.hits.length)return;const s=spectrum(d,m.len,m.hits),X=f=>f/500*w;x.globalAlpha=.6;for(const f of[100,200,300,400])x.fillText(String(f),X(f)-9,h-4);x.globalAlpha=1;x.strokeStyle=INK;x.beginPath();
+  const g=m.cal/100,Y=v=>h/2-v/top*h/2;if(top>LIMIT){x.strokeStyle=RED;x.lineWidth=2;for(const v of[LIMIT,-LIMIT]){x.beginPath();x.moveTo(0,Y(v));x.lineTo(w,Y(v));x.stroke()}x.fillStyle=RED;x.fillText('крыша '+num(LIMIT*g)+' g',4,Y(LIMIT)+14);x.fillStyle=INK}
+  else x.fillText('±'+num(top*g)+' g',4,14);
+  x.textAlign='center';for(const q of m.hits)x.fillText(q.over?'пробил':pct(q.part),Math.max(22,Math.min(w-22,q.at/n*w)),h-20);x.textAlign='left';
+  const t=num(n/m.rate,0)+' с';x.fillText(t,w-x.measureText(t).width-4,h-5)});
+ plot($('bvS'),(x,w,h)=>{if(!m.hits.length)return;const s=spectrum(d,m.len,m.hits,m.rate),X=f=>f/500*w;x.globalAlpha=.6;for(const f of[100,200,300,400])x.fillText(String(f),X(f)-9,h-4);x.globalAlpha=1;x.strokeStyle=INK;x.beginPath();
   for(let i=0;i<s.pw.length;i++){const y=(h-20)*(1-Math.sqrt(s.pw[i]/s.max))+4;i?x.lineTo(X(i*s.hz),y):x.moveTo(0,y)}x.stroke()})}
 
 function info(){
- const el=$('bcInfo');el.textContent='';if(!conn||!conn.ready)return;
+ const el=$('bcInfo');el.textContent='';$('bcRate').classList.add('hidden');if(!conn||!conn.ready)return;
  const add=(a,b)=>{const d=document.createElement('div'),s=document.createElement('span');s.textContent=a;d.append(s,b);el.append(d)};
  if(conn.demo){add('Датчик','Демо');return}
- add('Номер',String(conn.serial??'–'));if(conn.battery)add('Батарея',num(conn.battery,2)+' В');add('Предел','±'+num(LIMIT*conn.cal/100)+' g')}
+ add('Номер',String(conn.serial??'–'));if(conn.battery)add('Батарея',num(conn.battery,2)+' В');add('Предел','±'+num(LIMIT*conn.cal/100)+' g');
+ const sec=rec&&rec.t0?(performance.now()-rec.t0)/1000:0;add('Доходит данных',sec>2?Math.min(100,Math.round(rec.n/RATE/sec*100))+' %':'–');add('Протокол','v'+conn.version);
+ const b=$('bcRate');b.classList.remove('hidden');b.textContent='Частота: '+RATE/1000+' кГц';b.disabled=mode==='rec'||conn.version<3}
 function draw(){
  const M=metas(),n=M.size;
  $('bcConn').textContent=conn&&!conn.demo?'Отключить':'Подключить датчик';$('bcConn').disabled=!!(conn&&conn.demo);
@@ -389,7 +429,7 @@ async function archive(){
  const all=[...metas().values()].sort((a,b)=>a.point-b.point||a.slot-b.slot),z=new Zip(),cell=s=>'"'+String(s).replace(/"/g,'""')+'"',isDemo=all[0].demo;
  const rows=[['Файл','Точка','Замер','Время','Длина, с','Ударов','Из них выше предела','Самый сильный, g','Ось','% предела','Пики спектра, Гц','Калибровка','Номер датчика']];
  for(const m of all){const f=(isDemo?'DEMO ':'')+'P'+m.point+'-'+m.slot+' '+stamp(m.at)+'.anl';say('baMsg','Собираю архив: '+rows.length+' из '+all.length+'…');await z.add(f,anl(m,await load(m)),m.at);
-  rows.push([f,m.point,m.slot,stamp(m.at),num(m.len/RATE),m.hits.length,m.hits.filter(h=>h.over).length,num(m.g,2),'XYZ'[m.axis],Math.round(m.part*100),m.peaks.map(v=>num(v)).join(' / '),num(m.cal,4),m.serial||''])}
+  rows.push([f,m.point,m.slot,stamp(m.at),num(m.len/m.rate),m.hits.length,m.hits.filter(h=>h.over).length,num(m.g,2),'XYZ'[m.axis],Math.round(m.part*100),m.peaks.map(v=>num(v)).join(' / '),num(m.cal,4),m.serial||''])}
  await z.add('info.csv',new TextEncoder().encode('\ufeff'+rows.map(r=>r.map(cell).join(';')).join('\r\n')),Date.now());
  const name=$('bName').value.trim().replace(/[\\/:*?"<>|\x00-\x1f]+/g,'_');
  return new File([z.end()],(isDemo?'DEMO_':'')+'BumpTest_'+(name?name+'_':'')+stamp(all[all.length-1].at).slice(0,10)+'.zip',{type:'application/zip'})}
@@ -421,8 +461,9 @@ function play(){
 
 // ---------------- wiring
 POINTS.forEach(([x,y],i)=>{const b=document.createElement('button'),s=document.createElement('small');b.dataset.p=i+1;b.style.left=x+'%';b.style.top=y+'%';b.append(String(i+1),s);b.onclick=()=>{point=i+1;shown=null;say('bpMsg','');clearHits();draw();if(mode)look('bpSlots')};$('bPic').append(b)});
-$('bcConn').onclick=connect;$('bcDemo').onclick=demoMode;$('blGo').onclick=()=>{if(mode)stop();else{start('live');look('bpSlots')}};
-$('bpGo').onclick=()=>{if(mode==='rec')finish();else{start('rec');look('bpSlots')}};
+$('bcConn').onclick=connect;$('bcDemo').onclick=demoMode;$('bcRate').onclick=()=>{setRate(RATE===48000?24000:48000);if(mode)restart();draw()};
+$('blGo').onclick=()=>{if(mode)stop();else{start('live');look('bpSlots')}};
+$('bpGo').onclick=()=>{if(mode==='rec')close();else{start('rec');look('bpSlots')}};
 $('blScale').onclick=()=>{full=!full;set('bt_full',full);draw()};$('blRange').onclick=()=>{range=range===500?2000:range===2000?10000:500;set('bt_range',range);draw()};
 $('bvDel').onclick=async()=>{const m=shown&&metas().get(shown);if(!m||mode==='rec')return;try{await drop(m);shown=null;say('bpMsg','Замер '+m.slot+' удалён, его можно записать заново.')}catch(e){say('bpMsg','Не удалось удалить замер: '+e.message)}draw()};
 $('baShare').onclick=()=>deliver('share');$('baSave').onclick=()=>deliver('save');$('baNew').onclick=fresh;
