@@ -1,0 +1,72 @@
+"""Drives the installed APK on an Android emulator through adb, like a finger would. Needs `adb root` and
+fake-sensor.js on the host. The sensor's address is redirected to the host, so the APK under test is unchanged."""
+import re, subprocess, sys, time, xml.etree.ElementTree as ET
+
+
+def adb(*a, check=True):
+    return subprocess.run(["adb", *a], check=check, capture_output=True, timeout=60).stdout
+
+
+def screen():
+    adb("shell", "uiautomator", "dump", "/sdcard/ui.xml", check=False)
+    try:
+        nodes = list(ET.fromstring(adb("exec-out", "cat", "/sdcard/ui.xml").decode()).iter("node"))
+    except ET.ParseError:
+        return []
+    return [((n.get("text") or n.get("content-desc") or ""), [int(v) for v in re.findall(r"\d+", n.get("bounds"))], n.get("enabled") == "true") for n in nodes]
+
+
+def wait(pattern, seconds=60, scroll=False):
+    end = time.time() + seconds
+    texts = []
+    while time.time() < end:
+        nodes = screen()
+        texts = [t for t, _, _ in nodes if t]
+        for t, b, on in nodes:
+            if re.search(pattern, t) and on and b[3] - b[1] > 20:
+                return t, b
+        if scroll:
+            adb("shell", "input", "swipe", "500", "1500", "500", "900", "300")
+    raise SystemExit(f"not found: {pattern}\non screen: {texts}")
+
+
+def tap(pattern, **kw):
+    t, b = wait(pattern, **kw)
+    adb("shell", "input", "tap", str((b[0] + b[2]) // 2), str((b[1] + b[3]) // 2))
+    print("tap", t, flush=True)
+
+
+def shot(name):
+    open(name + ".png", "wb").write(adb("exec-out", "screencap", "-p"))
+
+
+try:
+    adb("shell", "am", "start", "-W", "-n", "app.bumptest/.MainActivity")
+    tap("^Подключить датчик$", seconds=90)
+    wait("123456")
+    shot("1-connected")
+    tap("^Калибровать удар$")
+    wait("^Ваш удар")
+    shot("2-calibrated")
+    tap("^Точка 3, записано", scroll=True)
+    tap("^Начать сбор$", scroll=True)
+    wait("Точка 3 готова", scroll=True)
+    shot("3-recorded")
+    # the strikes must survive a restart of the app
+    adb("shell", "am", "force-stop", "app.bumptest")
+    adb("shell", "am", "start", "-W", "-n", "app.bumptest/.MainActivity")
+    tap("^Поделиться архивом$", scroll=True)
+    wait(r"BumpTest_.*\.zip", seconds=30)
+    time.sleep(2)
+    shot("4-share")
+    print("shared:", adb("shell", "ls -la /data/data/app.bumptest/cache/share/").decode())
+    adb("shell", "input", "keyevent", "BACK")
+    tap("^Сохранить в телефон$")
+    tap("(?i)^(save|сохранить)$")
+    wait("Архив сохранён")
+    files = adb("shell", "ls -d /sdcard/*/*.zip").decode().split("\n")
+    subprocess.run(["adb", "pull", files[0], "saved.zip"], check=True)
+    print("PASS")
+finally:
+    shot("last")
+    open("logcat.txt", "wb").write(adb("logcat", "-d", check=False))

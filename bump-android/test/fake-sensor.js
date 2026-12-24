@@ -26,4 +26,4 @@ net.createServer(c=>{
    n+=256;out.push(frame(1,p))}
   if(out.length)c.write(Buffer.concat(out))},20);
  c.on('close',()=>clearInterval(iv));
-}).listen(PORT,'127.0.0.1',()=>console.log('fake WiSER 3X on '+PORT));
+}).listen(PORT,process.env.HOST||'127.0.0.1',()=>console.log('fake WiSER 3X on '+PORT));

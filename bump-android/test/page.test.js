@@ -1,5 +1,5 @@
-// End-to-end check of the bump-test tab in Chromium: node ios/test/bump.test.js
-// The iPhone socket bridge is replaced by a Node socket, the sensor by fake-sensor.js.
+// End-to-end check of the page in Chromium: node bump-android/test/page.test.js
+// The app's socket bridge is replaced by a Node socket, the sensor by fake-sensor.js.
 const {chromium}=require('playwright'),net=require('net'),fs=require('fs'),path=require('path'),assert=require('assert'),os=require('os');
 const {spawn,execFileSync}=require('child_process');
 (async()=>{
@@ -8,14 +8,16 @@ const {spawn,execFileSync}=require('child_process');
  try{
  const ctx=await br.newContext({viewport:{width:390,height:844},acceptDownloads:true,timezoneId:'Asia/Almaty'}),pg=await ctx.newPage();
  pg.on('pageerror',e=>errors.push(e.message));pg.on('dialog',d=>d.accept());
- await ctx.route(/^https?:/,r=>r.request().url().startsWith('http://app.test/')?r.fulfill({body:fs.readFileSync(path.join(__dirname,'../../index.html')),contentType:'text/html'}):r.abort());
- let s=null;
+ await ctx.route(/^https?:/,r=>r.request().url().startsWith('http://app.test/')?r.fulfill({body:fs.readFileSync(path.join(__dirname,'../assets/index.html')),contentType:'text/html'}):r.abort());
+ let s=null,done;const shared=new Promise(ok=>done=ok);
  await ctx.exposeFunction('nativeMsg',m=>{
-  if(m.op==='open'){assert.equal(m.host+':'+m.port,'192.168.4.1:11050');s=net.connect(11951,'127.0.0.1');s.on('data',d=>pg.evaluate(b=>wiserTcp.data(b),d.toString('base64')).catch(()=>{}))}
+  if(m.op==='open'){s=net.connect(11951,'127.0.0.1');s.on('data',d=>pg.evaluate(b=>wiserTcp.data(b),d.toString('base64')).catch(()=>{}));pg.evaluate(()=>wiserTcp.open())}
+  else if(m.op==='end')done(m)
   else if(m.op==='send')s.write(Buffer.from(m.data,'base64'));else s.destroy()});
- await ctx.addInitScript(()=>{document.addEventListener('click',e=>{if(e.target.download)window.savedAs=e.target.download},true);window.webkit={messageHandlers:{wiser:{postMessage:m=>nativeMsg(m)}}}});
+ await ctx.addInitScript(()=>{let parts=[],name='';window.BumpNative={open:()=>nativeMsg({op:'open'}),send:data=>nativeMsg({op:'send',data}),close:()=>nativeMsg({op:'close'}),
+   fileBegin:n=>{name=n;parts=[];return true},filePart:b=>{parts.push(b);return true},fileEnd:how=>nativeMsg({op:'end',how,name,parts})}});
  const text=id=>pg.textContent('#'+id),has=(id,re,t=30000)=>pg.waitForFunction(([i,r])=>new RegExp(r).test(document.getElementById(i).textContent),[id,re],{timeout:t});
- await pg.goto('http://app.test/');await pg.click('#nBt');
+ await pg.goto('http://app.test/');
  await pg.click('#bcConn');await has('bcInfo','123456');assert.match(await text('bcInfo'),/±15,1 g/);
  // calibration: 0.5 fine, 1.4 overload, 0.5 double, 0.45, 0.55 → last three are fine in a row
  await pg.click('#bfGo');await has('bfHits','зашкалило');assert.match(await text('bfText'),/слабее/);
@@ -32,8 +34,8 @@ const {spawn,execFileSync}=require('child_process');
  await pg.reload();await has('baText','ударов: 5, точек: 1');await pg.click('#bPic button[data-p="2"]');
  await pg.click('#bpSlots button:nth-child(3)');await pg.waitForSelector('#bpView:not(.hidden)');await pg.click('#bvDel');await has('baText','ударов: 4');
  await pg.fill('#bName','Насос 3/1');
- const [dl]=await Promise.all([pg.waitForEvent('download'),pg.click('#baShare')]),dir=fs.mkdtempSync(path.join(os.tmpdir(),'bump-')),zip=path.join(dir,'a.zip');
- await dl.saveAs(zip);assert.match(await pg.evaluate(()=>savedAs),/^BumpTest_Насос 3_1_\d{4}-\d\d-\d\d\.zip$/);
+ await pg.click('#baShare');const got=await shared,dir=fs.mkdtempSync(path.join(os.tmpdir(),'bump-')),zip=path.join(dir,'a.zip');
+ fs.writeFileSync(zip,Buffer.concat(got.parts.map(p=>Buffer.from(p,'base64'))));assert.equal(got.how,'share');assert.match(got.name,/^BumpTest_Насос 3_1_\d{4}-\d\d-\d\d\.zip$/);
  execFileSync('unzip',['-q',zip,'-d',dir]);const files=fs.readdirSync(dir).filter(f=>f.endsWith('.anl')).sort();
  assert.deepEqual(files.map(f=>f.slice(0,4)),['P2-1','P2-2','P2-4','P2-5']);
  for(const f of files){const b=fs.readFileSync(path.join(dir,f)),N=131072;
