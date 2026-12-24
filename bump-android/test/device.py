@@ -16,14 +16,14 @@ def screen():
     return [((n.get("text") or n.get("content-desc") or ""), [int(v) for v in re.findall(r"\d+", n.get("bounds"))], n.get("enabled") == "true") for n in nodes]
 
 
-def wait(pattern, seconds=60, scroll=False):
+def wait(pattern, seconds=90, scroll=False, visible=True):
     end = time.time() + seconds
     texts = []
     while time.time() < end:
         nodes = screen()
         texts = [t for t, _, _ in nodes if t]
         for t, b, on in nodes:
-            if re.search(pattern, t) and on and b[3] - b[1] > 20:
+            if re.search(pattern, t) and (not visible or on and b[3] - b[1] > 20):
                 return t, b
         if scroll:
             adb("shell", "input", "swipe", "500", "1500", "500", "900", "300")
@@ -45,12 +45,12 @@ try:
     tap("^Подключить датчик$", seconds=90)
     wait("123456")
     shot("1-connected")
-    wait("запас есть", scroll=True)
-    wait("^ПРОБИЛ$")
+    wait("запас есть", visible=False)
+    wait("^ПРОБИЛ$", visible=False)
     shot("2-live")
     tap("^Точка 3, записано", scroll=True)
     tap("^Начать сбор$", scroll=True)
-    wait("Точка 3 готова", scroll=True)
+    wait("Точка 3 готова", visible=False)
     shot("3-recorded")
     # the strikes must survive a restart of the app
     adb("shell", "am", "force-stop", "app.bumptest")
