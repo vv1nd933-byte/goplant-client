@@ -66,7 +66,7 @@ final class Sensor {
                 for (Network network : networks.getAllNetworks()) {
                     NetworkCapabilities caps = networks.getNetworkCapabilities(network);
                     if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue;
-                    Socket found = connect(network, 1);
+                    Socket found = connect(network, 2);
                     if (found != null) {
                         opened(id, found);
                         return;

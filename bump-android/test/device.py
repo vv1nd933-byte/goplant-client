@@ -16,14 +16,14 @@ def screen():
     return [((n.get("text") or n.get("content-desc") or ""), [int(v) for v in re.findall(r"\d+", n.get("bounds"))], n.get("enabled") == "true") for n in nodes]
 
 
-def wait(pattern, seconds=90, scroll=False, visible=True, up=False):
+def wait(pattern, seconds=90, scroll=False, visible=True, up=False, low=9999):
     end = time.time() + seconds
     texts = []
     while time.time() < end:
         nodes = screen()
         texts = [t for t, _, _ in nodes if t]
         for t, b, on in nodes:
-            if re.search(pattern, t) and (not visible or on and b[3] - b[1] > 20):
+            if re.search(pattern, t) and (not visible or on and b[3] - b[1] > 20 and b[3] < low):
                 return t, b
         if up:
             adb("shell", "input", "swipe", "500", "900", "500", "1500", "300")
@@ -33,7 +33,7 @@ def wait(pattern, seconds=90, scroll=False, visible=True, up=False):
 
 
 def tap(pattern, **kw):
-    t, b = wait(pattern, **kw)
+    t, b = wait(pattern, low=2280, **kw)  # not half under the navigation bar
     adb("shell", "input", "tap", str((b[0] + b[2]) // 2), str((b[1] + b[3]) // 2))
     print("tap", t, flush=True)
 
@@ -77,5 +77,5 @@ finally:
     log = adb("logcat", "-d", check=False)
     open("logcat.txt", "wb").write(log)
     for line in log.decode(errors="replace").split("\n"):
-        if re.search(r" W Sensor|NetworkMonitor/|CONNECTED|wpa_supplicant.*(CTRL-EVENT-(DIS)?CONNECTED)|FATAL EXCEPTION", line):
+        if re.search(r" W Sensor|NetworkMonitor/|ConnectivityService: .*CONNECTED|wpa_supplicant.*(CTRL-EVENT-(DIS)?CONNECTED)|FATAL EXCEPTION", line):
             print("log", line[:220])
