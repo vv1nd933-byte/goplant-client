@@ -1,0 +1,36 @@
+name: Bump test APK on an emulator
+on:
+  push:
+    paths: ['bump-android/**', .github/workflows/bump-android.yml]
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Install the APK and record strikes from a fake sensor
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: bash bump-android/test/device.sh
+      - name: Screens as text, for reviewers without access to artifacts
+        if: always()
+        run: sudo apt-get install -yq imagemagick >/dev/null; for f in [1-4]-*.png; do convert "$f" -resize 300x -quality 60 s.jpg; echo "SHOT $f $(base64 -w0 s.jpg)"; done
+      - run: unzip -l saved.zip && mkdir z && unzip -q saved.zip -d z && head -c 34 "$(ls z/*.anl | head -1)" | xxd && cat z/info.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator
+          path: |
+            *.png
+            *.txt
+            saved.zip
