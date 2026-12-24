@@ -35,7 +35,7 @@ label{font-size:13px;color:var(--mut)}
 #bPic button{position:absolute;width:44px;height:44px;min-height:0;padding:0;transform:translate(-50%,-50%);border-radius:50%;background:#fff;color:#101418;border:3px solid #fff;line-height:1;font-size:17px}
 #bPic button small{display:block;font-size:11px;font-weight:400;margin-top:1px}
 #bPic button.full{background:#14894a;color:#fff}#bPic button.on{border-color:#ffd84a;box-shadow:0 0 0 3px #ffd84a}
-#bpSlots{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+#bpSlots,#bpT{scroll-margin-top:8px}#bpSlots{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 #bpSlots button{padding:4px 2px;background:var(--bg);color:var(--ink);border:1.5px solid var(--line);font-size:14px;min-height:56px;line-height:1.25}
 #bpSlots button.on{border-color:var(--ink)}#bpSlots button.good{border-top:5px solid var(--good)}#bpSlots button.warn{border-top:5px solid var(--warn)}
 #bpSlots button small{display:block;font-weight:400;font-size:12px;color:var(--mut)}
@@ -139,7 +139,7 @@ function connect(){
  unlock();conn={demo:false,ready:false,version:0,cal:.045,buf:new Uint8Array(0)};
  say('bcMsg','Ищу датчик…');app.open();draw()}
 function disconnect(text){const c=conn;if(!c)return;if(mode)stop();clearTimeout(c.timer);clearInterval(c.play);conn=null;rec=null;shown=null;if(!c.demo)app.close();say('bcMsg',text);draw()}
-function ready(){if(conn.ready)return;conn.ready=true;clearTimeout(conn.timer);say('bcMsg','Датчик подключён.');start('live')}
+function ready(){if(conn.ready)return;conn.ready=true;clearTimeout(conn.timer);say('bcMsg','Датчик подключён.');start('live');look('bpSlots')}
 
 window.wiserTcp={
  status(t){if(conn&&!conn.demo&&!conn.ready)say('bcMsg',t)},
@@ -237,6 +237,8 @@ function start(m){
  if(m==='rec'){clearHits();say('bpMsg','Точка '+point+': бейте, удары записываются. Между ударами ждите сигнала.')}
  draw()}
 function stop(){if(!mode)return;mode=null;rec=null;clearInterval(conn.watch);clearInterval(conn.play);if(!conn.demo)conn.version>=2?send(2,0,0,0):send(2);clearHits();draw()}
+// Strikes, buttons, verdict and both charts fit one phone screen when it starts at the strike slots.
+const look=id=>$(id).scrollIntoView({block:'start',behavior:'smooth'});
 function clearHits(){hits=[];verdict()}
 
 function judge(c,at){
@@ -267,7 +269,7 @@ async function recHit(c,at){
   await put(m,data);beep(true);
   let t='Удар '+s+' записан: '+num(h.g)+' g, '+pct(h.part)+' предела.';
   if(h.part>GOOD)t+=' Запас мал, бейте чуть слабее.';else if(h.part<WEAK)t+=' Слабо, лучше бить сильнее.';
-  if(conn===cn&&mode==='rec'&&free(pt)<0){busy=false;start('live');rec.hit=null;t+=' Точка '+pt+' готова. Выберите следующую и подберите удар.'}
+  if(conn===cn&&mode==='rec'&&free(pt)<0){busy=false;start('live');rec.hit=null;t+=' Точка '+pt+' готова. Выберите следующую и подберите удар.';look('bpT')}
   say('bpMsg',t)
  }catch(e){beep(false);if(conn===cn)stop();say('bpMsg','Не удалось сохранить удар: '+e.message)}
  busy=false;draw()}
@@ -398,7 +400,7 @@ async function fresh(){
 // ---------------- demo: made-up strikes with two decaying tones
 function demoMode(){
  if(conn){disconnect('Демо закончено.');demo.clear();say('bpMsg','');draw();return}
- unlock();shown=null;conn={demo:true,ready:true,version:3,cal:.045};say('bcMsg','Демо: датчик и удары придуманы, в настоящий архив они не попадут.');start('live')}
+ unlock();shown=null;conn={demo:true,ready:true,version:3,cal:.045};say('bcMsg','Демо: датчик и удары придуманы, в настоящий архив они не попадут.');start('live');look('bpSlots')}
 function play(){
  let t=0,amp=0,k=0;const every=3.4;let next=1.2,from=0;
  conn.play=setInterval(()=>{alive();if(!rec)return;const n=4800,c=[0,1,2,3].map(()=>new Int16Array(n));
@@ -408,9 +410,9 @@ function play(){
   t+=n/RATE;rec.push(c)},100)}
 
 // ---------------- wiring
-POINTS.forEach(([x,y],i)=>{const b=document.createElement('button'),s=document.createElement('small');b.dataset.p=i+1;b.style.left=x+'%';b.style.top=y+'%';b.append(String(i+1),s);b.onclick=()=>{point=i+1;shown=null;say('bpMsg','');clearHits();draw()};$('bPic').append(b)});
-$('bcConn').onclick=connect;$('bcDemo').onclick=demoMode;$('blGo').onclick=()=>{if(mode)stop();else start('live')};
-$('bpGo').onclick=()=>{if(mode==='rec'){start('live');rec.hit=null;say('bpMsg','Сбор остановлен. Сигнал идёт, удары не записываются.')}else start('rec')};
+POINTS.forEach(([x,y],i)=>{const b=document.createElement('button'),s=document.createElement('small');b.dataset.p=i+1;b.style.left=x+'%';b.style.top=y+'%';b.append(String(i+1),s);b.onclick=()=>{point=i+1;shown=null;say('bpMsg','');clearHits();draw();if(mode)look('bpSlots')};$('bPic').append(b)});
+$('bcConn').onclick=connect;$('bcDemo').onclick=demoMode;$('blGo').onclick=()=>{if(mode)stop();else{start('live');look('bpSlots')}};
+$('bpGo').onclick=()=>{if(mode==='rec'){start('live');rec.hit=null;say('bpMsg','Сбор остановлен. Сигнал идёт, удары не записываются.')}else{start('rec');look('bpSlots')}};
 $('blScale').onclick=()=>{full=!full;set('bt_full',full);draw()};$('blRange').onclick=()=>{range=range===500?2000:range===2000?10000:500;set('bt_range',range);draw()};
 $('bvDel').onclick=async()=>{const m=shown&&metas().get(shown);if(!m||mode==='rec')return;try{await drop(m);shown=null;say('bpMsg','Удар '+m.slot+' удалён, его можно записать заново.')}catch(e){say('bpMsg','Не удалось удалить удар: '+e.message)}draw()};
 $('baShare').onclick=()=>deliver('share');$('baSave').onclick=()=>deliver('save');$('baNew').onclick=fresh;

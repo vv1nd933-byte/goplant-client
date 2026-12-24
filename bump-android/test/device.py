@@ -16,7 +16,7 @@ def screen():
     return [((n.get("text") or n.get("content-desc") or ""), [int(v) for v in re.findall(r"\d+", n.get("bounds"))], n.get("enabled") == "true") for n in nodes]
 
 
-def wait(pattern, seconds=90, scroll=False, visible=True):
+def wait(pattern, seconds=90, scroll=False, visible=True, up=False):
     end = time.time() + seconds
     texts = []
     while time.time() < end:
@@ -25,6 +25,8 @@ def wait(pattern, seconds=90, scroll=False, visible=True):
         for t, b, on in nodes:
             if re.search(pattern, t) and (not visible or on and b[3] - b[1] > 20):
                 return t, b
+        if up:
+            adb("shell", "input", "swipe", "500", "900", "500", "1500", "300")
         if scroll:
             adb("shell", "input", "swipe", "500", "1500", "500", "900", "300")
     raise SystemExit(f"not found: {pattern}\non screen: {texts}")
@@ -47,8 +49,10 @@ try:
     shot("1-connected")
     wait("запас есть", visible=False)
     wait("^ПРОБИЛ$", visible=False)
+    time.sleep(1)
     shot("2-live")
-    tap("^Точка 3, записано", scroll=True)
+    tap("^Точка 3, записано", up=True)
+    time.sleep(1.5)
     tap("^Начать сбор$", scroll=True)
     wait("Точка 3 готова", visible=False)
     shot("3-recorded")
