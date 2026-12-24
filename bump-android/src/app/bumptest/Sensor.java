@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PatternMatcher;
+import android.util.Log;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -175,6 +176,7 @@ final class Sensor {
                 s.connect(new InetSocketAddress(HOST, PORT), 2500);
                 return s;
             } catch (IOException e) {
+                Log.w("Sensor", "network " + network + ": " + e);
                 shut(s);
                 if (i + 1 < attempts) android.os.SystemClock.sleep(500);
             }

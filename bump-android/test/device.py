@@ -74,4 +74,8 @@ try:
     print("PASS")
 finally:
     shot("last")
-    open("logcat.txt", "wb").write(adb("logcat", "-d", check=False))
+    log = adb("logcat", "-d", check=False)
+    open("logcat.txt", "wb").write(log)
+    for line in log.decode(errors="replace").split("\n"):
+        if re.search(r" W Sensor|NetworkMonitor/|CONNECTED|wpa_supplicant.*(CTRL-EVENT-(DIS)?CONNECTED)|FATAL EXCEPTION", line):
+            print("log", line[:220])
