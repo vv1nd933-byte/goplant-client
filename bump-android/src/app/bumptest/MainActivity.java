@@ -117,10 +117,6 @@ public final class MainActivity extends Activity implements Sensor.Listener {
         call("open", "");
     }
 
-    @Override public void data(byte[] bytes) {
-        call("data", "'" + Base64.encodeToString(bytes, Base64.NO_WRAP) + "'");
-    }
-
     @Override public void closed() {
         keepScreenOn(false);
         call("close", "");
@@ -151,6 +147,11 @@ public final class MainActivity extends Activity implements Sensor.Listener {
                     sensor.send(bytes);
                 }
             });
+        }
+
+        /** Received bytes in base64, empty when there is nothing new. */
+        @JavascriptInterface public String take() {
+            return Base64.encodeToString(sensor.take(), Base64.NO_WRAP);
         }
 
         @JavascriptInterface public void close() {

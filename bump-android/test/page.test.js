@@ -11,10 +11,10 @@ const {spawn,execFileSync}=require('child_process');
  await ctx.route(/^https?:/,r=>r.request().url().startsWith('http://app.test/')?r.fulfill({body:fs.readFileSync(path.join(__dirname,'../assets/index.html')),contentType:'text/html'}):r.abort());
  let s=null,done;const shared=new Promise(ok=>done=ok);
  await ctx.exposeFunction('nativeMsg',m=>{
-  if(m.op==='open'){s=net.connect(11951,'127.0.0.1');s.on('data',d=>pg.evaluate(b=>wiserTcp.data(b),d.toString('base64')).catch(()=>{}));pg.evaluate(()=>wiserTcp.open())}
+  if(m.op==='open'){s=net.connect(11951,'127.0.0.1');s.on('data',d=>pg.evaluate(b=>{inbox.push(b)},d.toString('base64')).catch(()=>{}));pg.evaluate(()=>wiserTcp.open())}
   else if(m.op==='end')done(m)
   else if(m.op==='send')s.write(Buffer.from(m.data,'base64'));else s.destroy()});
- await ctx.addInitScript(()=>{let parts=[],name='';window.BumpNative={open:()=>nativeMsg({op:'open'}),send:data=>nativeMsg({op:'send',data}),close:()=>nativeMsg({op:'close'}),
+ await ctx.addInitScript(()=>{let parts=[],name='';window.inbox=[];window.BumpNative={take:()=>inbox.shift()||'',open:()=>nativeMsg({op:'open'}),send:data=>nativeMsg({op:'send',data}),close:()=>nativeMsg({op:'close'}),
    fileBegin:n=>{name=n;parts=[];return true},filePart:b=>{parts.push(b);return true},fileEnd:how=>nativeMsg({op:'end',how,name,parts})}});
  const text=id=>pg.textContent('#'+id),has=(id,re,t=30000)=>pg.waitForFunction(([i,r])=>new RegExp(r).test(document.getElementById(i).textContent),[id,re],{timeout:t});
  await pg.goto('http://app.test/');
@@ -29,32 +29,31 @@ const {spawn,execFileSync}=require('child_process');
  await pg.click('#blGo');assert.equal(await pg.isVisible('#blBox'),false);await pg.waitForTimeout(200);assert.match(log,/rx 02000000/);await pg.click('#blGo');
  for(const t of['до 2000 Гц','до 10000 Гц','до 500 Гц']){await pg.click('#blRange');assert.equal(await text('blRange'),t);await pg.waitForTimeout(400)}
  await pg.click('#blScale');await pg.waitForTimeout(300);if(process.env.SHOT)await pg.screenshot({path:process.env.SHOT+'-auto.png'});await pg.click('#blScale');
- // collecting point 2: five good strikes, overloads and doubles are refused
- await pg.click('#bPic button[data-p="2"]');await pg.click('#bpGo');
- const seen=new Set(),t0=Date.now();
- while(Date.now()-t0<60000){const t=await text('bpMsg');if(/зашкалило/.test(t))seen.add('over');if(/отскочил/.test(t))seen.add('double');if(/готова/.test(t))break;await pg.waitForTimeout(100)}
- assert.match(await text('bpMsg'),/Точка 2 готова/);assert.deepEqual([...seen].sort(),['double','over']);
- assert.equal(await text('blGo'),'Остановить сигнал'); // the signal goes on after the point is done
- await pg.click('#bpSlots button:nth-child(5)');await has('bvF','60,');
+ // point 2: a full record of 20 s; then point 5: two short ones, ended by hand
+ const go=()=>pg.click('#bpGo'),pick=p=>pg.click('#bPic button[data-p="'+p+'"]');
+ await pick(2);await go();await has('bpGo','Закончить, 3 из 20');await has('bpMsg','Точка 2, замер 1 записан: 20 с, [67] ударов. Предел пробил');
+ assert.equal(await text('blGo'),'Остановить сигнал'); // the signal goes on after the record
+ await pick(5);for(const n of[1,2]){await go();await has('bpGo','Закончить, [2-9]');await has('bpMsg',n>1?'запись, 1 удар\\.':'запись, 2 удара');await go();await has('bpMsg','Точка 5, замер '+n+' записан')}
+ await go();await pg.waitForTimeout(300);await go();await has('bpMsg','короче секунды');
+ await pg.click('#bpSlots button:nth-child(1)');await has('bvF','60,');await has('bvT','2 удара');
  if(process.env.SHOT)await pg.screenshot({path:process.env.SHOT+'-rec.png',fullPage:true});
- // strikes survive a restart; one is deleted
- await pg.reload();await has('baText','ударов: 5, точек: 1');await pg.click('#bPic button[data-p="2"]');
- await pg.click('#bpSlots button:nth-child(3)');await pg.waitForSelector('#bpView:not(.hidden)');await pg.click('#bvDel');await has('baText','ударов: 4');
+ // records survive a restart; one is deleted
+ await pg.reload();await has('baText','замеров: 3, точек: 2');await pick(5);
+ await pg.click('#bpSlots button:nth-child(1)');await pg.waitForSelector('#bpView:not(.hidden)');await pg.click('#bvDel');await has('baText','замеров: 2');
  await pg.fill('#bName','Насос 3/1');
  await pg.click('#baShare');const got=await shared,dir=fs.mkdtempSync(path.join(os.tmpdir(),'bump-')),zip=path.join(dir,'a.zip');
  fs.writeFileSync(zip,Buffer.concat(got.parts.map(p=>Buffer.from(p,'base64'))));assert.equal(got.how,'share');assert.match(got.name,/^BumpTest_Насос 3_1_\d{4}-\d\d-\d\d\.zip$/);
  execFileSync('unzip',['-q',zip,'-d',dir]);const files=fs.readdirSync(dir).filter(f=>f.endsWith('.anl')).sort();
- assert.deepEqual(files.map(f=>f.slice(0,4)),['P2-1','P2-2','P2-4','P2-5']);
- for(const f of files){const b=fs.readFileSync(path.join(dir,f)),N=131072;
-  assert.equal(b.length,34+N*8);assert.deepEqual([b[0],b[1],b.readUInt16LE(2),b.readUInt32LE(4),+b.readFloatLE(8).toFixed(4),b.readFloatLE(12),b.readUInt16LE(16),b.readInt32LE(26),b.readInt16LE(30),b.readInt16LE(32)],[102,102,4,48000,.046,100,1,-1,-1,-100]);
+ assert.deepEqual(files.map(f=>f.slice(0,4)),['P2-1','P5-2']);
+ for(const f of files){const b=fs.readFileSync(path.join(dir,f)),N=(b.length-34)/8;
+  if(f.startsWith('P2'))assert.equal(N,960000);else assert(N>48000&&N%256===0,'length '+N);
+  assert.deepEqual([b[0],b[1],b.readUInt16LE(2),b.readUInt32LE(4),+b.readFloatLE(8).toFixed(4),b.readFloatLE(12),b.readUInt16LE(16),b.readInt32LE(26),b.readInt16LE(30),b.readInt16LE(32)],[102,102,4,48000,.046,100,1,-1,-1,-100]);
   assert.equal(new Date(b.readDoubleLE(18)*1000).toISOString().slice(0,19).replace('T',' ').replace(/:/g,'-'),f.slice(5,24)); // Asia/Almaty wall time
-  const ch=k=>{let m=0;for(let i=0;i<N;i++)m=Math.max(m,Math.abs(b.readInt16LE(34+(k*N+i)*2)));return m/32768},[x,y,z]=[ch(0),ch(1),ch(2)];
-  assert(z>.4&&z<.6,'z '+z);assert(Math.abs(y/z-.4)<.03,'y '+y);assert(Math.abs(x/z-.2)<.03,'x '+x);
   let jumps=0;for(let i=1;i<N;i++)if((b.readInt16LE(34+(3*N+i)*2)-b.readInt16LE(34+(3*N+i-1)*2)+1000)%1000!==1)jumps++;assert.equal(jumps,0,'lost samples')}
- assert.match(fs.readFileSync(path.join(dir,'info.csv'),'utf8'),/"P2-1 .*"2";"1"/);
+ assert.match(fs.readFileSync(path.join(dir,'info.csv'),'utf8'),/"P2-1 .*"2";"1";[^;]*;"20,0";"[67]";"[12]"/);
  await pg.click('#baNew');await has('baText','Пока нет');
  // demo never touches real strikes
- await pg.click('#bcDemo');await pg.click('#bpGo');await has('baText','ударов: 1.*демо');await pg.click('#bpGo');assert.equal(await text('bpGo'),'Начать сбор');await pg.click('#bcDemo');await has('baText','Пока нет');
+ await pg.click('#bcDemo');await pg.click('#bpGo');await has('bpGo','Закончить, 2');await has('bpMsg','запись, 1 удар');await pg.click('#bpGo');await has('baText','замеров: 1.*демо');assert.equal(await text('bpGo'),'Начать сбор');await pg.click('#bcDemo');await has('baText','Пока нет');
  assert.equal(await pg.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  assert.match(log,/rx 05000100/);assert.match(log,/rx 02000000/);assert.deepEqual(errors,[]);
  if(process.env.KEEP)fs.cpSync(dir,process.env.KEEP,{recursive:true});

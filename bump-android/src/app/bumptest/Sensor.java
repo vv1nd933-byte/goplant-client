@@ -12,11 +12,11 @@ import android.os.Looper;
 import android.os.PatternMatcher;
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -30,20 +30,21 @@ final class Sensor {
     interface Listener {
         void status(String text);
         void open();
-        void data(byte[] bytes);
         void closed();
         void failed(String text);
     }
 
     private static final String HOST = "192.168.4.1", SSID_PREFIX = "EIWISER", PASSWORD = "88888888";
-    private static final int PORT = 11050, JOIN_TIMEOUT_MS = 90000;
+    private static final int PORT = 11050, JOIN_TIMEOUT_MS = 90000, MAX_WAITING = 16 << 20;
 
     private final ConnectivityManager networks;
     private final WifiManager wifi;
+    private final WifiManager.WifiLock fast;
+    private final ByteArrayOutputStream received = new ByteArrayOutputStream(); // guarded by itself; emptied by the page
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
 
-    private int session; // main thread; grows on every open and close, late callbacks of old sessions are dropped
+    private volatile int session; // changed on the main thread; grows on every open and close, late callbacks of old sessions are dropped
     private Socket socket;
     private ExecutorService writer;
     private ConnectivityManager.NetworkCallback joined;
@@ -52,6 +53,19 @@ final class Sensor {
         networks = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
         wifi = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         this.listener = listener;
+        // Without the lock the phone's Wi-Fi dozes between packets and the signal comes in late bursts.
+        int mode = Build.VERSION.SDK_INT >= 29 ? 4 /* WIFI_MODE_FULL_LOW_LATENCY */ : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+        fast = wifi.createWifiLock(mode, "bumptest");
+        fast.setReferenceCounted(false);
+    }
+
+    /** Everything received since the last call. Called by the page on its own thread. */
+    byte[] take() {
+        synchronized (received) {
+            byte[] bytes = received.toByteArray();
+            received.reset();
+            return bytes;
+        }
     }
 
     void open() {
@@ -97,6 +111,7 @@ final class Sensor {
 
     void close() {
         session++;
+        fast.release();
         if (writer != null) {
             // The last command is "stop recording", so it is written before the socket is closed.
             final Socket s = socket;
@@ -192,6 +207,8 @@ final class Sensor {
                     return;
                 }
                 socket = s;
+                take(); // leftovers of the previous connection
+                fast.acquire();
                 writer = Executors.newSingleThreadExecutor();
                 listener.open();
                 read(id, s);
@@ -206,13 +223,11 @@ final class Sensor {
                 try {
                     InputStream in = s.getInputStream();
                     for (int n = in.read(buffer); n >= 0; n = in.read(buffer)) {
-                        final byte[] part = Arrays.copyOf(buffer, n);
-                        main.post(new Runnable() {
-                            @Override public void run() {
-                                if (id == session) listener.data(part);
-                            }
-                        });
-                        android.os.SystemClock.sleep(15); // lets small packets gather, the page gets fewer calls
+                        synchronized (received) {
+                            if (id != session) return;
+                            received.write(buffer, 0, n);
+                            if (received.size() > MAX_WAITING) throw new IOException("the page does not take the data");
+                        }
                     }
                 } catch (IOException e) {
                     // reported below together with a normal end of the stream

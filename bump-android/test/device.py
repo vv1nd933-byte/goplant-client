@@ -55,7 +55,7 @@ try:
     tap("^Точка 3, записано", up=True)
     time.sleep(1.5)
     tap("^Начать сбор$", scroll=True)
-    wait("Точка 3 готова", visible=False)
+    wait("Точка 3, замер 1 записан: 20 с", visible=False)
     shot("3-recorded")
     # the strikes must survive a restart of the app
     adb("shell", "am", "force-stop", "app.bumptest")

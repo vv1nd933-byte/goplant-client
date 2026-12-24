@@ -37,7 +37,7 @@ label{font-size:13px;color:var(--mut)}
 #bPic button.full{background:#14894a;color:#fff}#bPic button.on{border-color:#ffd84a;box-shadow:0 0 0 3px #ffd84a}
 #bpSlots,#bpT{scroll-margin-top:8px}#bpSlots{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 #bpSlots button{padding:4px 2px;background:var(--bg);color:var(--ink);border:1.5px solid var(--line);font-size:14px;min-height:56px;line-height:1.25}
-#bpSlots button.on{border-color:var(--ink)}#bpSlots button.good{border-top:5px solid var(--good)}#bpSlots button.warn{border-top:5px solid var(--warn)}
+#bpSlots button.on{outline:3px solid #ffd84a;outline-offset:0}#bpSlots button.crit{border-top:5px solid var(--crit)}#bpSlots button.good{border-top:5px solid var(--good)}#bpSlots button.warn{border-top:5px solid var(--warn)}
 #bpSlots button small{display:block;font-weight:400;font-size:12px;color:var(--mut)}
 .chip{background:var(--bg);border-radius:8px;padding:4px 8px;border-left:5px solid var(--line)}.chip.good{border-color:var(--good)}.chip.warn{border-color:var(--warn)}.chip.crit{border-color:var(--crit)}
 </style>
@@ -67,15 +67,15 @@ label{font-size:13px;color:var(--mut)}
  <div id="blBox" class="hidden">
   <div id="blHit" role="status"><b></b><span></span></div>
   <div id="blHits" class="row"></div>
-  <div class="cap"><span>Сигнал, 3 с: <i style="color:#1240e0">X</i> <i style="color:#b35c00">Y</i> <i style="color:#0a7d5c">Z</i></span><button id="blScale" class="sec small"></button></div>
+  <div class="cap"><span><span id="blLag"></span> <i style="color:#1240e0">X</i> <i style="color:#b35c00">Y</i> <i style="color:#0a7d5c">Z</i></span><button id="blScale" class="sec small"></button></div>
   <canvas id="blW" style="height:190px" aria-label="Живой сигнал и предел датчика"></canvas>
   <div class="cap"><span id="blF">Спектр</span><button id="blRange" class="sec small"></button></div>
   <canvas id="blS" style="height:170px" aria-label="Живой спектр"></canvas>
  </div>
  <div id="bpView" class="hidden">
-  <div class="cap"><span id="bvT"></span><button id="bvDel" class="sec">Удалить удар</button></div>
-  <canvas id="bvW" style="height:120px" aria-label="Сигнал удара"></canvas>
-  <div class="cap"><span>Отклик после удара, 5–500 Гц</span><span id="bvF"></span></div>
+  <div class="cap"><span id="bvT"></span><button id="bvDel" class="sec">Удалить замер</button></div>
+  <canvas id="bvW" style="height:120px" aria-label="Сигнал замера"></canvas>
+  <div class="cap"><span>Отклик после ударов, 5–500 Гц</span><span id="bvF"></span></div>
   <canvas id="bvS" style="height:150px" aria-label="Спектр отклика"></canvas>
  </div>
 </section>
@@ -85,7 +85,7 @@ label{font-size:13px;color:var(--mut)}
  <div><label for="bName">Агрегат</label><input id="bName" placeholder="Например: Насос 3" autocomplete="off" maxlength="60"></div>
  <div id="baText" style="font-size:14px;margin-top:8px"></div>
  <div class="row" style="margin-top:10px"><button id="baShare" disabled>Поделиться архивом</button><button id="baSave" class="sec" disabled>Сохранить в телефон</button><button id="baNew" class="sec" disabled>Новый тест</button></div>
- <div class="cap"><span id="baMsg" role="status">В архиве файлы .anl старого формата WiSER Vibe (2.19.8) и таблица со списком ударов.</span></div>
+ <div class="cap"><span id="baMsg" role="status">В архиве файлы .anl старого формата WiSER Vibe (2.19.8) и таблица со списком замеров.</span></div>
 </section>
 
 </main>
@@ -97,9 +97,9 @@ label{font-size:13px;color:var(--mut)}
 // Files are written the way WiSER Vibe 2.19.8 does it: 34-byte header, channels X, Y, Z, R one after another.
 const $=id=>document.getElementById(id);
 const RATE=48000,LIMIT=32768;
-const FILE_LEN=131072,PRE=24000;           // 2.73 s per strike, 0.5 s of it before the strike
+const MAX_SEC=20,QUIET=24000;               // one measurement is a record of up to 20 s; a new stream needs 0.5 s of silence before the first strike
 const GOOD=.7,WEAK=.1,SLOTS=5;             // parts of the sensor limit
-const QUICK=4800,SPAN=600;                 // a strike is judged after 0.1 s; the live chart holds 600 windows of 5 ms
+const QUICK=2400,SPAN=600;                 // a strike is judged after 50 ms; the live chart holds 600 windows of 5 ms
 const POINTS=[[50.8,71.6],[33.6,70],[12.3,62.6],[18.4,28.6],[45.4,32.7],[60.6,38.1]]; // % of the picture
 const get=(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}};
 const set=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
@@ -121,7 +121,7 @@ const db=()=>dbp||(dbp=new Promise((ok,no)=>{const r=indexedDB.open('bump',1);r.
 async function tx(write,fn){const d=await db();return new Promise((ok,no)=>{const t=d.transaction(['meta','data'],write?'readwrite':'readonly');const r=fn(t.objectStore('meta'),t.objectStore('data'));t.oncomplete=()=>ok(r&&r.result);t.onerror=t.onabort=()=>no(t.error||new Error('запись прервана'))})}
 async function put(m,data){if(m.demo){m.data=data;demo.set(m.id,m);return}await tx(true,(a,b)=>{a.put(m);b.put(data.buffer,m.id)});real.set(m.id,m)}
 async function drop(m){if(!m.demo)await tx(true,(a,b)=>{a.delete(m.id);b.delete(m.id)});(m.demo?demo:real).delete(m.id)}
-async function load(m){if(m.demo)return m.data;const b=await tx(false,(a,d)=>d.get(m.id));if(!b)throw new Error('нет данных удара '+m.id);return new Int16Array(b)}
+async function load(m){if(m.demo)return m.data;const b=await tx(false,(a,d)=>d.get(m.id));if(!b)throw new Error('нет данных замера '+m.id);return new Int16Array(b)}
 
 // ---------------- sound, so that the phone need not be watched while striking
 let ac=null;
@@ -138,18 +138,21 @@ function connect(){
  if(!app){say('bcMsg','Подключение работает только в приложении для Android.');return}
  unlock();conn={demo:false,ready:false,version:0,cal:.045,buf:new Uint8Array(0)};
  say('bcMsg','Ищу датчик…');app.open();draw()}
-function disconnect(text){const c=conn;if(!c)return;if(mode)stop();clearTimeout(c.timer);clearInterval(c.play);conn=null;rec=null;shown=null;if(!c.demo)app.close();say('bcMsg',text);draw()}
+function disconnect(text){const c=conn;if(!c)return;if(mode)stop();clearTimeout(c.timer);clearInterval(c.pull);clearInterval(c.play);conn=null;rec=null;shown=null;if(!c.demo)app.close();say('bcMsg',text);draw()}
 function ready(){if(conn.ready)return;conn.ready=true;clearTimeout(conn.timer);say('bcMsg','Датчик подключён.');start('live');look('bpSlots')}
 
 window.wiserTcp={
+ // The page takes the bytes when it is ready for them: pushed calls would queue up and the chart would lag behind.
  status(t){if(conn&&!conn.demo&&!conn.ready)say('bcMsg',t)},
- open(){if(conn&&!conn.demo)conn.timer=setTimeout(()=>disconnect('Датчик не ответил. Выключите и включите его, затем подключитесь ещё раз.'),8000)},
- data(s){if(!conn||conn.demo)return;alive();const t=atob(s),old=conn.buf,b=new Uint8Array(old.length+t.length);b.set(old);for(let i=0;i<t.length;i++)b[old.length+i]=t.charCodeAt(i);conn.buf=b;
-  try{parse()}catch(e){disconnect('Не удалось разобрать ответ датчика: '+e.message)}},
- close(){if(conn&&!conn.demo)disconnect('Связь с датчиком прервалась. Записанные удары сохранены.')},
+ open(){if(!conn||conn.demo)return;const c=conn;c.timer=setTimeout(()=>disconnect('Датчик не ответил. Выключите и включите его, затем подключитесь ещё раз.'),8000);
+  c.pull=setInterval(()=>{for(let s;conn===c&&(s=app.take());)take(s)},16)},
+ close(){if(conn&&!conn.demo)disconnect('Связь с датчиком прервалась. Записанные замеры сохранены.')},
  fail(t){if(conn&&!conn.demo)disconnect(t)},
  saved(ok){say('baMsg',ok?'Архив сохранён в телефон.':'Архив не сохранён.');$('baMsg').scrollIntoView({block:'nearest'})}
 };
+function take(s){
+ alive();const t=atob(s),old=conn.buf,b=new Uint8Array(old.length+t.length);b.set(old);for(let i=0,o=old.length;i<t.length;i++)b[o+i]=t.charCodeAt(i);conn.buf=b;
+ try{parse()}catch(e){disconnect('Не удалось разобрать ответ датчика: '+e.message)}}
 function parse(){
  let b=conn.buf,at=0;
  while(conn&&at<b.length){
@@ -180,18 +183,23 @@ function samples(p){
 
 // ---------------- strike detection
 // Level is the RMS of X, Y, Z in 5 ms windows. A strike raises it at least 4 times within 20 ms.
-// quick() gets every strike after 0.1 s, full() gets the whole record of strikes that came while keep was set.
+// onHit() gets every strike after 50 ms. record() starts keeping everything, onFull() is called when MAX_SEC have been kept.
 class Recorder{
- constructor(cal,quick,full){this.quick=quick;this.full=full;this.keep=false;this.floor=.05/(cal/100);
+ constructor(cal,onHit,onFull){this.onHit=onHit;this.onFull=onFull;this.kept=null;this.noise=0;this.t0=0;this.tail=-RATE;this.floor=.05/(cal/100);
   this.size=1<<18;this.ring=[0,1,2,3].map(()=>new Int16Array(this.size));this.n=0;this.win=RATE/200;this.done=0;this.levels=[];this.base=null;this.hit=null;
   this.lo=[];this.hi=[];this.last=[0,0,0];this.shift=[0,0,0];this.held=0}
  cut(from,len){return this.ring.map(r=>{const y=new Int16Array(len);for(let i=0;i<len;i++)y[i]=r[(from+i)%this.size];return y})}
  push(c){const n=c[0].length;for(let k=0;k<4;k++)for(let i=0;i<n;i++)this.ring[k][(this.n+i)%this.size]=c[k][i];this.n+=n;
   while(this.done+this.win<=this.n)this.window();
-  const h=this.hit;if(!h)return;
-  if(!h.told&&this.n>=h.at+QUICK){h.told=true;this.quick(this.cut(h.at-4800,4800+QUICK),4800)}
-  if(h.told&&!h.keep)this.hit=null;
-  else if(h.told&&this.n>=h.at+FILE_LEN-PRE){this.hit=null;this.full(this.cut(h.at-PRE,FILE_LEN),PRE)}}
+  if(!this.t0)this.t0=performance.now()-n/RATE*1000;
+  const h=this.hit;
+  if(h!=null&&this.n>=h+QUICK){this.hit=null;this.tail=h+RATE*.25;this.onHit(this.cut(h-4800,4800+QUICK),4800,h)} // a bounce within 0.25 s is the same strike
+  const k=this.kept;
+  if(k&&k.len<k.max){const m=Math.min(n,k.max-k.len);k.parts.push(m<n?c.map(x=>x.slice(0,m)):c);k.len+=m;if(k.len===k.max)this.onFull()}}
+ record(){this.kept={from:this.n,len:0,max:MAX_SEC*RATE,parts:[],hits:[],at:Date.now()}}
+ // Channels one after another, as in the file.
+ end(){const k=this.kept;this.kept=null;const d=new Int16Array(k.len*4);let o=0;for(const p of k.parts){for(let c=0;c<4;c++)d.set(p[c],c*k.len+o);o+=p[0].length}k.parts=null;return{...k,data:d}}
+ lag(){return this.t0?Math.max(0,performance.now()-this.t0-this.n/RATE*1000):0} // how far the signal on the screen is behind, ms
  window(){const s=this.done,w=this.win,mean=[0,0,0],lo=[],hi=[];let e=0,wrapped=false;this.done+=w;
   for(let k=0;k<3;k++){let a=1e9,b=-1e9;for(let i=0;i<w;i++){const v=this.ring[k][(s+i)%this.size],step=v-this.last[k];mean[k]+=v;
     if(Math.abs(step)>LIMIT){this.shift[k]-=Math.sign(step)*2*LIMIT;wrapped=true}this.last[k]=v;const t=v+this.shift[k];if(t<a)a=t;if(t>b)b=t}
@@ -200,9 +208,9 @@ class Recorder{
   this.lo.push(lo);this.hi.push(hi);if(this.lo.length>SPAN){this.lo.shift();this.hi.shift()}
   if(!this.base)this.base=mean.slice();
   for(let k=0;k<3;k++)for(let i=0;i<w;i++){const d=this.ring[k][(s+i)%this.size]-this.base[k];e+=d*d}
-  const lv=Math.sqrt(e/w),L=this.levels,noise=L.length?L.slice().sort((a,b)=>a-b)[L.length>>1]:0;
-  if(!this.hit&&s>=PRE+w&&lv>=Math.max(this.floor,noise*10)&&lv>=4*L[L.length-4])this.hit={at:s,keep:this.keep,told:false};
-  if(!this.hit)for(let k=0;k<3;k++)this.base[k]+=.01*(mean[k]-this.base[k]);
+  const lv=Math.sqrt(e/w),L=this.levels,at=s/w;if(at%10===0&&L.length)this.noise=L.slice().sort((a,b)=>a-b)[L.length>>1];
+  if(this.hit==null&&s>=QUIET&&s>=this.tail&&lv>=Math.max(this.floor,this.noise*10)&&lv>=4*L[L.length-4])this.hit=s;
+  if(this.hit==null)for(let k=0;k<3;k++)this.base[k]+=.01*(mean[k]-this.base[k]);
   L.push(lv);if(L.length>200)L.shift()}
 }
 const median=a=>{const s=Int16Array.from(a).sort();return s[s.length>>1]};
@@ -216,11 +224,6 @@ function measure(c,start,cal){
   if(shift){bad=true;mx=Math.max(LIMIT*1.01,Math.min(mx,LIMIT*2))}
   lost+=cut;if(bad)ok=false;if(mx/LIMIT>part)part=mx/LIMIT;if(mg*g>peak){peak=mg*g;axis=k}}
  return{g:peak,part,over:lost>0||part>=1,sure:ok,axis}}
-function secondHit(c,start){
- const w=RATE/200,mid=[0,1,2].map(k=>median(c[k].subarray(0,start-240))),lv=[];
- for(let s=start;s+w<=c[0].length;s+=w){let e=0;for(let k=0;k<3;k++)for(let i=0;i<w;i++){const d=c[k][s+i]-mid[k];e+=d*d}lv.push(Math.sqrt(e/w))}
- const top=Math.max(...lv);for(let i=8;i<lv.length;i++)if(lv[i]>=.3*top&&lv[i]>=4*lv[i-4])return true;
- return false}
 const cls=h=>h.over?'crit':h.part>GOOD||h.part<WEAK?'warn':'good';
 const times=k=>k>=5?'намного':'примерно в '+num(Math.max(1.1,k))+' раза';
 
@@ -229,21 +232,21 @@ const times=k=>k>=5?'намного':'примерно в '+num(Math.max(1.1,k))
 function start(m){
  if(!conn||!conn.ready||busy)return;unlock();
  if(m==='rec'&&free(point)<0)return;
- if(!mode){alive();rec=new Recorder(conn.cal,judge,recHit);
+ if(!mode){alive();rec=new Recorder(conn.cal,judge,()=>finish());
   if(conn.demo)play();else if(conn.version>=3)send(5,0,1,0);else if(conn.version===2)send(1,0,0,0);else send(1);
   const c=conn;c.watch=setInterval(()=>{if(Date.now()-c.seen>4000)disconnect('Датчик перестал присылать данные. Подключитесь ещё раз.')},1000);
   requestAnimationFrame(live)}
- mode=m;rec.keep=m==='rec';shown=null;
- if(m==='rec'){clearHits();say('bpMsg','Точка '+point+': бейте, удары записываются. Между ударами ждите сигнала.')}
+ mode=m;shown=null;
+ if(m==='rec'){clearHits();rec.record()}
  draw()}
-function stop(){if(!mode)return;mode=null;rec=null;clearInterval(conn.watch);clearInterval(conn.play);if(!conn.demo)conn.version>=2?send(2,0,0,0):send(2);clearHits();draw()}
+function stop(){if(!mode)return;if(mode==='rec')finish();mode=null;rec=null;clearInterval(conn.watch);clearInterval(conn.play);if(!conn.demo)conn.version>=2?send(2,0,0,0):send(2);clearHits();draw()}
 // Strikes, buttons, verdict and both charts fit one phone screen when it starts at the strike slots.
 const look=id=>$(id).scrollIntoView({block:'start',behavior:'smooth'});
 function clearHits(){hits=[];verdict()}
 
-function judge(c,at){
+function judge(c,at,abs){
  const h=measure(c,at,conn.cal);hits.push(h);if(hits.length>5)hits.shift();
- if(h.over)beep(false);else if(mode==='live')beep(true); // while collecting, the high beep means "saved"
+ beep(!h.over);const k=rec.kept;if(k&&abs>=k.from)k.hits.push({at:abs-k.from,g:h.g,part:h.part,over:h.over,axis:h.axis});
  verdict()}
 function verdict(){
  const h=hits[hits.length-1],box=$('blHit'),[b,t]=box.children;box.className=h?cls(h):'';
@@ -252,26 +255,25 @@ function verdict(){
   :h.over?'Выше предела датчика. Бейте '+(h.sure?times(h.part/.5)+' слабее.':'намного слабее.')
   :h.part>GOOD?num(h.g)+' g. Крышу не пробил, но она близко. Чуть слабее.'
   :h.part<WEAK?num(h.g)+' g. Крышу не пробил, можно бить сильнее.':num(h.g)+' g. Хороший удар, запас есть.';
- if(!h&&mode==='rec')t.textContent='Идёт сбор: каждый удар без перегрузки запишется.';
+ if(!h&&mode==='rec')t.textContent='Идёт запись. Между ударами дайте звону затихнуть.';
  const list=$('blHits');list.textContent='';hits.slice(0,-1).forEach(x=>{const e=document.createElement('span');e.className='chip '+cls(x);e.textContent=x.over?'пробил':pct(x.part);list.append(e)})}
 
 const free=p=>{for(let s=1;s<=SLOTS;s++)if(!metas().has(key(p,s)))return s;return-1};
-async function recHit(c,at){
- if(busy)return;
- const h=measure(c,at,conn.cal),pt=point,cn=conn;
- if(mode!=='rec'||conn!==cn)return;
- if(h.over){say('bpMsg','Удар не записан: датчик зашкалило.');return}
- if(secondHit(c,at)){beep(false);say('bpMsg','Удар не записан: молоток отскочил или был второй удар. Повторите одним коротким ударом.');return}
- busy=true;
+const plural=(n,a,b,c)=>n+' '+(n%10===1&&n%100!==11?a:n%10>1&&n%10<5&&(n%100<10||n%100>20)?b:c);
+const strikes=n=>plural(n,'удар','удара','ударов');
+// Ends the measurement and saves it into the first free place of the point; the live signal goes on.
+async function finish(){
+ const k=rec.end(),cn=conn,pt=point,s=free(pt);mode='live';verdict();
+ if(k.len<RATE){say('bpMsg','Запись короче секунды, не сохраняю.');draw();return}
+ busy=true;draw();say('bpMsg','Сохраняю…');
  try{
-  const s=free(pt),data=new Int16Array(FILE_LEN*4);c.forEach((x,k)=>data.set(x,k*FILE_LEN));
-  const m={id:key(pt,s),point:pt,slot:s,at:Date.now()-Math.round((FILE_LEN-PRE)/RATE*1000),rate:RATE,cal:cn.cal,serial:cn.serial||0,g:h.g,part:h.part,axis:h.axis,peaks:spectrum(data).peaks,demo:cn.demo};
-  await put(m,data);beep(true);
-  let t='Удар '+s+' записан: '+num(h.g)+' g, '+pct(h.part)+' предела.';
-  if(h.part>GOOD)t+=' Запас мал, бейте чуть слабее.';else if(h.part<WEAK)t+=' Слабо, лучше бить сильнее.';
-  if(conn===cn&&mode==='rec'&&free(pt)<0){busy=false;start('live');rec.hit=null;t+=' Точка '+pt+' готова. Выберите следующую и подберите удар.';look('bpT')}
-  say('bpMsg',t)
- }catch(e){beep(false);if(conn===cn)stop();say('bpMsg','Не удалось сохранить удар: '+e.message)}
+  const good=k.hits.filter(h=>!h.over),top=k.hits.reduce((a,h)=>!a||h.part>a.part?h:a,null)||measure([0,1,2,3].map(c=>k.data.subarray(c*k.len,(c+1)*k.len)),RATE/2,cn.cal);
+  const m={id:key(pt,s),point:pt,slot:s,at:k.at,rate:RATE,cal:cn.cal,serial:cn.serial||0,len:k.len,hits:k.hits,g:top.g,part:top.part,over:k.hits.some(h=>h.over),axis:top.axis,peaks:k.hits.length?spectrum(k.data,k.len,k.hits).peaks:[],demo:cn.demo};
+  await put(m,k.data);
+  let t='Точка '+pt+', замер '+s+' записан: '+Math.round(k.len/RATE)+' с, '+strikes(k.hits.length)+'.';
+  if(!k.hits.length)t+=' Ударов не видно, проверьте датчик.';else if(!good.length)t+=' Все удары пробили предел, лучше повторить слабее.';else if(m.over)t+=' Предел пробили: '+strikes(k.hits.length-good.length)+'.';
+  t+=free(pt)<0?' Выберите следующую точку.':' Можно сделать ещё замер или выбрать другую точку.';say('bpMsg',t)
+ }catch(e){beep(false);say('bpMsg','Не удалось сохранить замер: '+e.message)}
  busy=false;draw()}
 
 // ---------------- response spectrum
@@ -279,11 +281,13 @@ function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j
  for(let len=2;len<=n;len<<=1){const h=len>>1,wr=new Float64Array(h),wi=new Float64Array(h);for(let k=0;k<h;k++){wr[k]=Math.cos(-2*Math.PI*k/len);wi[k]=Math.sin(-2*Math.PI*k/len)}
   for(let i=0;i<n;i+=len)for(let k=0;k<h;k++){const a=i+k,b=a+h,x=re[b]*wr[k]-im[b]*wi[k],y=re[b]*wi[k]+im[b]*wr[k];re[b]=re[a]-x;im[b]=im[a]-y;re[a]+=x;im[a]+=y}}}
 // Up to 500 Hz only: every 16 samples are averaged first, which leaves 1500 Hz of bandwidth.
-function spectrum(data){
- const D=16,N=8192,from=PRE+RATE/50,m=Math.floor((FILE_LEN-from)/D),fs=RATE/D,top=Math.ceil(500*N/fs),pw=new Float64Array(top+1);
- for(let k=0;k<3;k++){const re=new Float64Array(N),im=new Float64Array(N),o=k*FILE_LEN,mid=median(data.subarray(o,o+PRE-240));
-  for(let i=0;i<m;i++){let s=0;for(let j=0;j<D;j++)s+=data[o+from+i*D+j]-mid;re[i]=s/D*Math.exp(-3*i/fs)}
-  fft(re,im);for(let i=0;i<=top;i++)pw[i]+=re[i]*re[i]+im[i]*im[i]}
+function spectrum(data,len,hits){
+// The response after every strike is added up; strikes beyond the limit are left out unless there are no others.
+ const D=16,N=8192,fs=RATE/D,top=Math.ceil(500*N/fs),pw=new Float64Array(top+1),use=hits.some(h=>!h.over)?hits.filter(h=>!h.over):hits;
+ for(const h of use){const from=h.at+RATE/50,next=Math.min(len,...hits.filter(q=>q.at>h.at).map(q=>q.at-RATE/50)),m=Math.min(N,Math.floor((next-from)/D));if(m<300)continue;
+  for(let k=0;k<3;k++){const re=new Float64Array(N),im=new Float64Array(N),o=k*len;let mid=0;for(let i=from;i<from+m*D;i++)mid+=data[o+i];mid/=m*D;
+   for(let i=0;i<m;i++){let s=0;for(let j=0;j<D;j++)s+=data[o+from+i*D+j]-mid;re[i]=s/D*Math.exp(-3*i/fs)}
+   fft(re,im);for(let i=0;i<=top;i++)pw[i]+=re[i]*re[i]+im[i]*im[i]}}
  const hz=fs/N,lo=Math.ceil(5/hz);for(let i=0;i<lo;i++)pw[i]=0;
  const max=Math.max(...pw)||1,c=[];
  for(let i=lo+1;i<top;i++)if(pw[i]>max*.03&&pw[i]>pw[i-1]&&pw[i]>=pw[i+1])c.push(i);
@@ -291,12 +295,17 @@ function spectrum(data){
  return{pw,max,hz,peaks:pk.map(i=>Math.round(i*hz*10)/10)}}
 
 // ---------------- drawing
-function plot(cv,f){const r=cv.getBoundingClientRect(),d=window.devicePixelRatio||1;if(!r.width)return;cv.width=r.width*d;cv.height=r.height*d;const x=cv.getContext('2d');x.scale(d,d);const s=getComputedStyle(document.body);x.fillStyle=s.color;x.font='12px system-ui';x.lineWidth=1.2;f(x,r.width,r.height,s.color)}
-const AXES=['#1240e0','#b35c00','#0a7d5c'],INK='#0b0f1a',RED='#d0241c';
+const INK='#0b0f1a';
+function plot(cv,f){const W=cv.clientWidth,H=cv.clientHeight,d=Math.min(2,window.devicePixelRatio||1);if(!W)return;const a=Math.round(W*d),b=Math.round(H*d);if(cv.width!==a||cv.height!==b){cv.width=a;cv.height=b}
+ const x=cv.getContext('2d');x.setTransform(d,0,0,d,0,0);x.clearRect(0,0,W,H);x.fillStyle=INK;x.font='12px system-ui';x.lineWidth=1.2;f(x,W,H)}
+const AXES=['#1240e0','#b35c00','#0a7d5c'],RED='#d0241c';
 let drawn=0,specAt=0;
 function live(t){
- if(!mode)return;requestAnimationFrame(live);if(t-drawn<60)return;drawn=t; // about 15 frames a second
- wave();if(t-specAt>200){specAt=t;liveSpectrum()}}
+ if(!mode)return;requestAnimationFrame(live);if(t-drawn<30)return;drawn=t; // up to 30 frames a second
+ wave();if(t-specAt>200){specAt=t;liveSpectrum();progress()}}
+function progress(){
+ const l=rec.lag();say('blLag','Сигнал, 3 с'+(l>150?', отстаёт на '+num(l/1000)+' с':'')+':');
+ const k=rec.kept;if(k){say('bpGo','Закончить, '+Math.floor(k.len/RATE)+' из '+MAX_SEC+' с');say('bpMsg','Точка '+point+': идёт запись, '+strikes(k.hits.length)+'.')}}
 function wave(){plot($('blW'),(x,w,h)=>{
  const lim=LIMIT*conn.cal/100,g=conn.cal/100,L=rec.lo,H=rec.hi;let top=lim*1.2;
  if(!full){top=.02;for(let i=0;i<L.length;i++)for(let k=0;k<3;k++)top=Math.max(top,-(L[i][k]-rec.base[k])*g,(H[i][k]-rec.base[k])*g);top*=1.1}
@@ -322,13 +331,14 @@ function liveSpectrum(){
   for(const i of pk){const t=num(i*hz,hz<1?1:0),m=x.measureText(t).width;x.fillText(t,Math.min(w-m-2,Math.max(48,X(i)-m/2)),Math.max(12,Y(a[i])-4))}})}
 async function show(){
  const m=shown&&metas().get(shown);$('bpView').classList.toggle('hidden',!m);if(!m)return;
- let d;try{d=await load(m)}catch(e){say('bpMsg','Не удалось открыть удар: '+e.message);return}
+ let d;try{d=await load(m)}catch(e){say('bpMsg','Не удалось открыть замер: '+e.message);return}
  if(shown!==m.id)return;
- say('bvT','Точка '+m.point+', удар '+m.slot+': '+num(m.g)+' g по оси '+'XYZ'[m.axis]+', '+pct(m.part)+' предела');
+ say('bvT','Точка '+m.point+', замер '+m.slot+': '+num(m.len/RATE,0)+' с, '+strikes(m.hits.length)+', самый сильный '+num(m.g)+' g ('+pct(m.part)+')');
  say('bvF',m.peaks.length?'Пики: '+m.peaks.map(v=>num(v)).join('; ')+' Гц':'');
- plot($('bvW'),(x,w,h,ink)=>{const o=m.axis*FILE_LEN,a=PRE-2400,n=RATE*.5,mid=median(d.subarray(o,o+PRE-240)),top=m.g/(m.cal/100)*1.05;x.strokeStyle=ink;x.beginPath();
-  for(let i=0;i<w;i++){let lo=1e9,hi=-1e9;for(let j=Math.floor(i*n/w);j<=Math.floor((i+1)*n/w);j++){const v=d[o+a+j]-mid;if(v<lo)lo=v;if(v>hi)hi=v}x.moveTo(i,h/2-hi/top*h/2);x.lineTo(i,h/2-lo/top*h/2+.5)}x.stroke();x.fillText('0,5 с',w-34,h-6)});
- plot($('bvS'),(x,w,h,ink)=>{const s=spectrum(d),X=f=>f/500*w;x.globalAlpha=.6;for(const f of[100,200,300,400])x.fillText(String(f),X(f)-9,h-4);x.globalAlpha=1;x.strokeStyle=ink;x.beginPath();
+ plot($('bvW'),(x,w,h)=>{const n=m.len,mid=[0,1,2].map(k=>median(d.subarray(k*n,k*n+Math.min(n,4800)))),top=Math.min(LIMIT,m.g/(m.cal/100))*1.1;
+  for(let k=0;k<3;k++){x.strokeStyle=AXES[k];x.beginPath();for(let i=0;i<w;i++){let lo=1e9,hi=-1e9;for(let j=Math.floor(i*n/w);j<(i+1)*n/w&&j<n;j++){const v=d[k*n+j]-mid[k];if(v<lo)lo=v;if(v>hi)hi=v}x.moveTo(i,h/2-hi/top*h/2);x.lineTo(i,h/2-lo/top*h/2+.5)}x.stroke()}
+  const t=num(n/RATE,0)+' с';x.fillText(t,w-x.measureText(t).width-4,h-6)});
+ plot($('bvS'),(x,w,h)=>{if(!m.hits.length)return;const s=spectrum(d,m.len,m.hits),X=f=>f/500*w;x.globalAlpha=.6;for(const f of[100,200,300,400])x.fillText(String(f),X(f)-9,h-4);x.globalAlpha=1;x.strokeStyle=INK;x.beginPath();
   for(let i=0;i<s.pw.length;i++){const y=(h-20)*(1-Math.sqrt(s.pw[i]/s.max))+4;i?x.lineTo(X(i*s.hz),y):x.moveTo(0,y)}x.stroke()})}
 
 function info(){
@@ -346,13 +356,13 @@ function draw(){
  for(const b of $('bPic').querySelectorAll('button')){const p=+b.dataset.p;let k=0;for(let s=1;s<=SLOTS;s++)if(M.has(key(p,s)))k++;b.className=(k===SLOTS?'full ':'')+(p===point?'on':'');b.lastChild.textContent=k+'/'+SLOTS;b.setAttribute('aria-label','Точка '+p+', записано '+k+' из '+SLOTS);b.disabled=mode==='rec'}
  say('bpT','Точка '+point+(point>3?', обратная сторона рамы':''));
  const box=$('bpSlots');box.textContent='';
- for(let s=1;s<=SLOTS;s++){const m=M.get(key(point,s)),b=document.createElement('button'),t=document.createElement('small');b.append(m?num(m.g)+' g':'–',t);t.textContent=m?pct(m.part):'удар '+s;b.disabled=!m;if(m){b.className=cls(m)+(shown===m.id?' on':'');b.onclick=()=>{shown=m.id;draw();show()}}box.append(b)}
- const go=$('bpGo');go.textContent=mode==='rec'?'Закончить сбор':free(point)<0?'Точка заполнена':'Начать сбор';go.disabled=!(conn&&conn.ready)||(mode!=='rec'&&free(point)<0);
+ for(let s=1;s<=SLOTS;s++){const m=M.get(key(point,s)),b=document.createElement('button'),t=document.createElement('small');b.append(m?strikes(m.hits.length):'–',t);t.textContent=m?'до '+pct(m.part):'замер '+s;b.disabled=!m;if(m){b.className=cls(m)+(shown===m.id?' on':'');b.onclick=()=>{shown=m.id;draw();show()}}box.append(b)}
+ const go=$('bpGo');go.textContent=mode==='rec'?'Закончить':free(point)<0?'Точка заполнена':'Начать сбор';go.disabled=!(conn&&conn.ready)||busy||(mode!=='rec'&&free(point)<0);
  $('bvDel').disabled=mode==='rec';
  if(!shown||!M.has(shown))$('bpView').classList.add('hidden');
  const pts=new Set([...M.values()].map(m=>m.point)).size;
- say('baText',n?'Записано ударов: '+n+', точек: '+pts+' из 6.'+(conn&&conn.demo?' Это демо, данные ненастоящие.':''):'Пока нет записанных ударов.');
- $('baShare').disabled=$('baSave').disabled=!n||mode==='rec'||sharing;$('baNew').disabled=!n||mode==='rec'||sharing}
+ say('baText',n?'Записано замеров: '+n+', точек: '+pts+' из 6.'+(conn&&conn.demo?' Это демо, данные ненастоящие.':''):'Пока нет записанных замеров.');
+ $('baShare').disabled=$('baSave').disabled=!n||mode==='rec'||busy||sharing;$('baNew').disabled=!n||mode==='rec'||busy||sharing}
 
 // ---------------- WiSER Vibe 2.19.8 file and archive
 function anl(m,data){
@@ -377,23 +387,23 @@ class Zip{
 const stamp=t=>{const d=new Date(t);return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+' '+p2(d.getHours())+'-'+p2(d.getMinutes())+'-'+p2(d.getSeconds())};
 async function archive(){
  const all=[...metas().values()].sort((a,b)=>a.point-b.point||a.slot-b.slot),z=new Zip(),cell=s=>'"'+String(s).replace(/"/g,'""')+'"',isDemo=all[0].demo;
- const rows=[['Файл','Точка','Удар','Время','Пик, g','Ось','% предела','Пики спектра, Гц','Калибровка','Номер датчика']];
+ const rows=[['Файл','Точка','Замер','Время','Длина, с','Ударов','Из них выше предела','Самый сильный, g','Ось','% предела','Пики спектра, Гц','Калибровка','Номер датчика']];
  for(const m of all){const f=(isDemo?'DEMO ':'')+'P'+m.point+'-'+m.slot+' '+stamp(m.at)+'.anl';say('baMsg','Собираю архив: '+rows.length+' из '+all.length+'…');await z.add(f,anl(m,await load(m)),m.at);
-  rows.push([f,m.point,m.slot,stamp(m.at),num(m.g,2),'XYZ'[m.axis],Math.round(m.part*100),m.peaks.map(v=>num(v)).join(' / '),num(m.cal,4),m.serial||''])}
+  rows.push([f,m.point,m.slot,stamp(m.at),num(m.len/RATE),m.hits.length,m.hits.filter(h=>h.over).length,num(m.g,2),'XYZ'[m.axis],Math.round(m.part*100),m.peaks.map(v=>num(v)).join(' / '),num(m.cal,4),m.serial||''])}
  await z.add('info.csv',new TextEncoder().encode('\ufeff'+rows.map(r=>r.map(cell).join(';')).join('\r\n')),Date.now());
  const name=$('bName').value.trim().replace(/[\\/:*?"<>|\x00-\x1f]+/g,'_');
  return new File([z.end()],(isDemo?'DEMO_':'')+'BumpTest_'+(name?name+'_':'')+stamp(all[all.length-1].at).slice(0,10)+'.zip',{type:'application/zip'})}
 async function deliver(how){
- if(sharing||mode==='rec'||!metas().size)return;const was=mode;stop();sharing=true;draw();
+ if(sharing||busy||mode==='rec'||!metas().size)return;const was=mode;stop();sharing=true;draw();
  try{const f=await archive(),part=786432; // in pieces: one 30 MB string would double the memory use
   if(app){if(!app.fileBegin(f.name))throw new Error('нет места в памяти телефона');
    for(let at=0;at<f.size;at+=part)if(!app.filePart(b64(new Uint8Array(await f.slice(at,at+part).arrayBuffer()))))throw new Error('нет места в памяти телефона');
-   say('baMsg','Архив готов: '+f.name+', '+num(f.size/1048576)+' МБ. Удары остаются в телефоне до «Нового теста».');app.fileEnd(how)}
+   say('baMsg','Архив готов: '+f.name+', '+num(f.size/1048576)+' МБ. Замеры остаются в телефоне до «Нового теста».');app.fileEnd(how)}
   else{const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);say('baMsg','Архив готов: '+f.name)}
  }catch(e){say('baMsg','Не удалось собрать архив: '+e.message)}
  sharing=false;if(was)start('live');draw()}
 async function fresh(){
- if(mode==='rec'||sharing||!confirm('Удалить все записанные удары и начать новый тест? Если архив ещё не отправлен, данные пропадут.'))return;
+ if(mode==='rec'||sharing||!confirm('Удалить все записанные замеры и начать новый тест? Если архив ещё не отправлен, данные пропадут.'))return;
  try{if(!(conn&&conn.demo))await tx(true,(a,b)=>{a.clear();b.clear()});metas().clear();shown=null;$('bName').value='';set('bt_name','');point=1;say('bpMsg','');say('baMsg','')}catch(e){say('baMsg','Не удалось очистить: '+e.message)}
  draw()}
 
@@ -412,13 +422,14 @@ function play(){
 // ---------------- wiring
 POINTS.forEach(([x,y],i)=>{const b=document.createElement('button'),s=document.createElement('small');b.dataset.p=i+1;b.style.left=x+'%';b.style.top=y+'%';b.append(String(i+1),s);b.onclick=()=>{point=i+1;shown=null;say('bpMsg','');clearHits();draw();if(mode)look('bpSlots')};$('bPic').append(b)});
 $('bcConn').onclick=connect;$('bcDemo').onclick=demoMode;$('blGo').onclick=()=>{if(mode)stop();else{start('live');look('bpSlots')}};
-$('bpGo').onclick=()=>{if(mode==='rec'){start('live');rec.hit=null;say('bpMsg','Сбор остановлен. Сигнал идёт, удары не записываются.')}else{start('rec');look('bpSlots')}};
+$('bpGo').onclick=()=>{if(mode==='rec')finish();else{start('rec');look('bpSlots')}};
 $('blScale').onclick=()=>{full=!full;set('bt_full',full);draw()};$('blRange').onclick=()=>{range=range===500?2000:range===2000?10000:500;set('bt_range',range);draw()};
-$('bvDel').onclick=async()=>{const m=shown&&metas().get(shown);if(!m||mode==='rec')return;try{await drop(m);shown=null;say('bpMsg','Удар '+m.slot+' удалён, его можно записать заново.')}catch(e){say('bpMsg','Не удалось удалить удар: '+e.message)}draw()};
+$('bvDel').onclick=async()=>{const m=shown&&metas().get(shown);if(!m||mode==='rec')return;try{await drop(m);shown=null;say('bpMsg','Замер '+m.slot+' удалён, его можно записать заново.')}catch(e){say('bpMsg','Не удалось удалить замер: '+e.message)}draw()};
 $('baShare').onclick=()=>deliver('share');$('baSave').onclick=()=>deliver('save');$('baNew').onclick=fresh;
 $('bName').value=get('bt_name','');$('bName').oninput=()=>set('bt_name',$('bName').value);
 if(!app)$('bNoApp').classList.remove('hidden');
-tx(false,a=>a.getAll()).then(l=>{for(const m of l)real.set(m.id,m);draw()}).catch(()=>say('bpMsg','Память телефона недоступна, удары не сохранятся.'));
+tx(false,a=>a.getAll()).then(l=>{for(const m of l){if(!m.hits){m.len=131072;m.hits=[{at:24000,g:m.g,part:m.part,over:false,axis:m.axis}]}real.set(m.id,m)} // versions 1.0 and 1.1 kept one strike per record
+ draw()}).catch(()=>say('bpMsg','Память телефона недоступна, замеры не сохранятся.'));
 draw();
 }
 </script>
