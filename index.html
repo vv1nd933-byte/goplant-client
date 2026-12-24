@@ -246,7 +246,7 @@ table.rep{border-collapse:collapse;font-size:12px;white-space:nowrap}table.rep t
 </section>
 <p style="font-size:13px;color:var(--mut);margin:0">Версия 1.0. Поддерживаются CMDT 392 (QuickCollect) и CMDT 390/391. Данные хранятся только на этом телефоне.</p>
 </div>
-<p style="font-size:13px;color:var(--mut);margin:0">GoPlant-клиент 0.4: вход, маршруты, формы, замеры вибрации, отправка, отчёт по площадке. Работает с сервером GoPlant под вашим логином.</p>
+<p style="font-size:13px;color:var(--mut);margin:0">GoPlant-клиент 0.4.1: вход, маршруты, формы, замеры вибрации, отправка, отчёт по площадке. Работает с сервером GoPlant под вашим логином.</p>
 </main>
 
 <dialog id="dlg"><h2 id="dT">Файл</h2><p style="font-size:14px;margin:0 0 8px">Если файл не скачался, скопируйте текст и вставьте в Заметки или письмо.</p><textarea id="dX" readonly></textarea><div class="row" style="margin-top:8px"><button id="dCopy">Копировать</button><button id="dClose" class="sec">Закрыть</button></div></dialog>
@@ -1329,7 +1329,7 @@ function logout(){const old=S;drop();if(old)post('logout',undefined,old).catch((
 function failed(e){if(e.status===401)drop('Сессия WiSER закончилась. Войдите заново.');else msg(e.message)}
 
 // ---------------- databases and machine tree
-const dbName=d=>d.nameVisible||d.name||('База '+d.id);
+const dbName=d=>d.name||d.nameVisible||('База '+d.id);
 async function loadAll(){
  const n=++run;$('wSyncB').disabled=true;msg('Загрузка списка баз…');
  try{
