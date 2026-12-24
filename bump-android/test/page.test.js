@@ -19,16 +19,23 @@ const {spawn,execFileSync}=require('child_process');
  const text=id=>pg.textContent('#'+id),has=(id,re,t=30000)=>pg.waitForFunction(([i,r])=>new RegExp(r).test(document.getElementById(i).textContent),[id,re],{timeout:t});
  await pg.goto('http://app.test/');
  await pg.click('#bcConn');await has('bcInfo','123456');assert.match(await text('bcInfo'),/±15,1 g/);
- // calibration: 0.5 fine, 1.4 overload, 0.5 double, 0.45, 0.55 → last three are fine in a row
- await pg.click('#bfGo');await has('bfHits','зашкалило');assert.match(await text('bfText'),/слабее/);
- if(process.env.SHOT)await pg.screenshot({path:process.env.SHOT+'-cal.png',fullPage:true});
- await has('bfText','Ваш удар');
+ // the live signal starts by itself; strikes are judged one after another and nothing is saved
+ await has('blHit','51 %');assert.match(await text('blHit'),/запас есть/);
+ await has('blF','6[01],');
+ const px=await pg.evaluate(()=>{const c=document.getElementById('blS'),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i])n++;return n});assert(px>500,'empty spectrum');
+ await has('blHit','ПРОБИЛ');assert.match(await text('blHit'),/примерно в 2,\d раза слабее/);
+ if(process.env.SHOT)await pg.screenshot({path:process.env.SHOT+'-live.png',fullPage:true});
+ await pg.waitForTimeout(500);assert.match(await text('baText'),/Пока нет/);
+ await pg.click('#blGo');assert.equal(await pg.isVisible('#blBox'),false);await pg.waitForTimeout(200);assert.match(log,/rx 02000000/);await pg.click('#blGo');
+ for(const t of['до 2000 Гц','до 10000 Гц','до 500 Гц']){await pg.click('#blRange');assert.equal(await text('blRange'),t);await pg.waitForTimeout(400)}
+ await pg.click('#blScale');await pg.waitForTimeout(300);if(process.env.SHOT)await pg.screenshot({path:process.env.SHOT+'-auto.png'});await pg.click('#blScale');
  // collecting point 2: five good strikes, overloads and doubles are refused
  await pg.click('#bPic button[data-p="2"]');await pg.click('#bpGo');
  const seen=new Set(),t0=Date.now();
  while(Date.now()-t0<60000){const t=await text('bpMsg');if(/зашкалило/.test(t))seen.add('over');if(/отскочил/.test(t))seen.add('double');if(/готова/.test(t))break;await pg.waitForTimeout(100)}
  assert.match(await text('bpMsg'),/Точка 2 готова/);assert.deepEqual([...seen].sort(),['double','over']);
- assert.match(await text('bvF'),/6\d?[,0]|59,|60,/);
+ assert.equal(await text('blGo'),'Остановить сигнал'); // the signal goes on after the point is done
+ await pg.click('#bpSlots button:nth-child(5)');await has('bvF','60,');
  if(process.env.SHOT)await pg.screenshot({path:process.env.SHOT+'-rec.png',fullPage:true});
  // strikes survive a restart; one is deleted
  await pg.reload();await has('baText','ударов: 5, точек: 1');await pg.click('#bPic button[data-p="2"]');
@@ -47,7 +54,7 @@ const {spawn,execFileSync}=require('child_process');
  assert.match(fs.readFileSync(path.join(dir,'info.csv'),'utf8'),/"P2-1 .*"2";"1"/);
  await pg.click('#baNew');await has('baText','Пока нет');
  // demo never touches real strikes
- await pg.click('#bcDemo');await pg.click('#bpGo');await has('baText','ударов: 1.*демо');await pg.click('#bpGo');await pg.click('#bcDemo');await has('baText','Пока нет');
+ await pg.click('#bcDemo');await pg.click('#bpGo');await has('baText','ударов: 1.*демо');await pg.click('#bpGo');assert.equal(await text('bpGo'),'Начать сбор');await pg.click('#bcDemo');await has('baText','Пока нет');
  assert.equal(await pg.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  assert.match(log,/rx 05000100/);assert.match(log,/rx 02000000/);assert.deepEqual(errors,[]);
  if(process.env.KEEP)fs.cpSync(dir,process.env.KEEP,{recursive:true});
