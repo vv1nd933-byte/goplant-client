@@ -45,7 +45,8 @@ def shot(name):
 try:
     adb("shell", "am", "start", "-W", "-n", "app.bumptest/.MainActivity")
     tap("^Подключить датчик$", seconds=90)
-    wait("123456")
+    wait("123456", visible=False)
+    time.sleep(1)
     shot("1-connected")
     wait("запас есть", visible=False)
     wait("^ПРОБИЛ$", visible=False)
