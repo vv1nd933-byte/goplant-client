@@ -32,8 +32,8 @@ def wait(pattern, seconds=90, scroll=False, visible=True, up=False, low=9999):
     raise SystemExit(f"not found: {pattern}\non screen: {texts}")
 
 
-def tap(pattern, **kw):
-    t, b = wait(pattern, low=2280, **kw)  # not half under the navigation bar
+def tap(pattern, low=2280, **kw):
+    t, b = wait(pattern, low=low, **kw)  # not half under the navigation bar
     adb("shell", "input", "tap", str((b[0] + b[2]) // 2), str((b[1] + b[3]) // 2))
     print("tap", t, flush=True)
 
@@ -67,7 +67,7 @@ try:
     print("shared:", adb("shell", "ls -la /data/data/app.bumptest/cache/share/").decode())
     adb("shell", "input", "keyevent", "BACK")
     tap("^Сохранить в телефон$")
-    tap("(?i)^(save|сохранить)$")
+    tap("(?i)^(save|сохранить)$", low=9999)
     wait("Архив сохранён")
     files = adb("shell", "ls -d /sdcard/*/*.zip").decode().split("\n")
     subprocess.run(["adb", "pull", files[0], "saved.zip"], check=True)
