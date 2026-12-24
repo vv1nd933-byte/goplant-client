@@ -56,7 +56,8 @@ label{font-size:13px;color:var(--mut)}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#fff6;margin-right:6px}
 .dot.on{background:#5cf08f}
-#v-gp,#v-sensor{display:grid;gap:14px}
+#v-gp,#v-sensor,#v-ws{display:grid;gap:14px}
+#wTree details{background:var(--bg);border-radius:10px;padding:0 10px}#wTree details details{border-top:1px solid var(--line);border-radius:0;padding:0 0 0 10px}#wTree summary{padding:10px 0;min-height:44px;cursor:pointer;font-weight:600;overflow-wrap:anywhere}#wTree .pt{padding:8px 0 8px 10px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:8px;overflow-wrap:anywhere}#wTree .pt span{color:var(--mut);font-size:13px;flex:none}
 .nav{display:flex;gap:6px}.nav button{flex:1;background:transparent;color:var(--ink);border:1.5px solid var(--line)}.nav button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .gT.on{background:var(--ink)!important;color:var(--bg)!important}
 table.rep{border-collapse:collapse;font-size:12px;white-space:nowrap}table.rep th,table.rep td{border:1px solid var(--line);padding:3px 5px}table.rep th{position:sticky;top:0;background:var(--bg);font-weight:600}table.rep td:last-child{white-space:normal;min-width:220px}
@@ -66,7 +67,7 @@ table.rep{border-collapse:collapse;font-size:12px;white-space:nowrap}table.rep t
 <body>
 <header><h1>GoPlant + SKF</h1><div id="st"><span class="dot" id="dot"></span><span id="stt">Не подключено</span></div></header>
 <main>
-<div class="nav"><button id="nGp" class="on">Обходы GoPlant</button><button id="nSn">Датчик SKF</button></div>
+<div class="nav"><button id="nGp" class="on">Обходы GoPlant</button><button id="nWs">WiSER</button><button id="nSn">Датчик SKF</button></div>
 <div id="v-gp">
 <section id="gpLogin">
  <h2>Вход в GoPlant</h2>
@@ -145,6 +146,31 @@ table.rep{border-collapse:collapse;font-size:12px;white-space:nowrap}table.rep t
  </div>
 </section>
 </div>
+<div id="v-ws" class="hidden">
+<section id="wLogin">
+ <h2>Вход в WiSER (EI-Analytic)</h2>
+ <div id="wCreds" style="display:grid;gap:8px">
+  <div><label for="wUser">Эл. почта</label><input id="wUser" type="email" autocomplete="section-wiser username" autocapitalize="off" spellcheck="false"></div>
+  <div><label for="wPwd">Пароль</label><input id="wPwd" type="password" autocomplete="section-wiser current-password"></div>
+ </div>
+ <div id="wTfa" class="hidden"><label for="wCode">Код подтверждения</label><input id="wCode" inputmode="numeric" autocomplete="one-time-code"></div>
+ <div class="row" style="margin-top:10px"><button id="wLoginB">Войти</button><button id="wTfaBack" class="sec hidden">Назад</button></div>
+ <div class="cap"><span id="wLoginMsg" role="status">Это отдельный логин, не от GoPlant. Пароль не сохраняется.</span></div>
+</section>
+<section id="wMain" class="hidden">
+ <b id="wWho"></b>
+ <div style="margin-top:8px"><label for="wDb">База</label><select id="wDb"></select></div>
+ <div class="row" style="margin-top:8px"><button id="wSyncB">Обновить</button><button id="wLogoutB" class="sec">Выйти</button></div>
+ <div class="cap"><span id="wMsg" role="status"></span></div>
+</section>
+<section id="wList" class="hidden">
+ <h2>Машины и точки</h2>
+ <input id="wFind" placeholder="Поиск машины или точки" aria-label="Поиск машины или точки" autocomplete="off">
+ <div id="wTree" style="margin-top:8px;display:grid;gap:6px"></div>
+ <div class="row" style="margin-top:10px"><button id="wDiagB" class="sec">Данные для разработчика</button></div>
+</section>
+<p style="font-size:13px;color:var(--mut);margin:0">Только чтение: на сервер WiSER ничего не записывается.</p>
+</div>
 <div id="v-sensor" class="hidden">
 <div id="nobt" class="warnbox hidden">Этот браузер не поддерживает Bluetooth. На iPhone откройте эту страницу в приложении <b>Bluefy</b> (бесплатно в App Store). Safari и Chrome на iPhone не умеют работать с Bluetooth. Кнопка «Демо» работает везде.</div>
 
@@ -220,7 +246,7 @@ table.rep{border-collapse:collapse;font-size:12px;white-space:nowrap}table.rep t
 </section>
 <p style="font-size:13px;color:var(--mut);margin:0">Версия 1.0. Поддерживаются CMDT 392 (QuickCollect) и CMDT 390/391. Данные хранятся только на этом телефоне.</p>
 </div>
-<p style="font-size:13px;color:var(--mut);margin:0">GoPlant-клиент 0.3: вход, маршруты, формы, замеры вибрации, отправка, отчёт по площадке. Работает с сервером GoPlant под вашим логином.</p>
+<p style="font-size:13px;color:var(--mut);margin:0">GoPlant-клиент 0.4: вход, маршруты, формы, замеры вибрации, отправка, отчёт по площадке. Работает с сервером GoPlant под вашим логином.</p>
 </main>
 
 <dialog id="dlg"><h2 id="dT">Файл</h2><p style="font-size:14px;margin:0 0 8px">Если файл не скачался, скопируйте текст и вставьте в Заметки или письмо.</p><textarea id="dX" readonly></textarea><div class="row" style="margin-top:8px"><button id="dCopy">Копировать</button><button id="dClose" class="sec">Закрыть</button></div></dialog>
@@ -558,7 +584,7 @@ window.QC={get cur(){return cur},get ready(){return ready||demo},get last(){retu
 }
 </script>
 <script>
-{const a=document.getElementById('nGp'),b=document.getElementById('nSn'),g=document.getElementById('v-gp'),n=document.getElementById('v-sensor');const sw=t=>{a.classList.toggle('on',t==='g');b.classList.toggle('on',t==='s');g.classList.toggle('hidden',t!=='g');n.classList.toggle('hidden',t!=='s');try{localStorage.setItem('gp_view',t)}catch(e){}};a.onclick=()=>sw('g');b.onclick=()=>sw('s');sw(localStorage.getItem('gp_view')||'g')}
+{const T={g:['nGp','v-gp'],w:['nWs','v-ws'],s:['nSn','v-sensor']};const sw=t=>{if(!T[t])t='g';for(const k in T){document.getElementById(T[k][0]).classList.toggle('on',k===t);document.getElementById(T[k][1]).classList.toggle('hidden',k!==t)}try{localStorage.setItem('gp_view',t)}catch(e){}};for(const k in T)document.getElementById(T[k][0]).onclick=()=>sw(k);let v='g';try{v=localStorage.getItem('gp_view')||'g'}catch(e){}sw(v)}
 </script>
 <script>
 {
@@ -1234,6 +1260,141 @@ $('gDiagB').onclick=diag;$('gSitesB').onclick=()=>{if(!S||!S.token){alert('Сн�
 if(S&&S.token)showMain();else showLogin();
 }
 
+</script>
+<script>
+{
+// ================= WiSER cloud (EI-Analytic), read only =================
+// Repeats the HTTP calls of WiSER Vibe 26.0.17 (ErbessdStorage / LoginForm).
+const API='https://v3.eianalytic.com/api/';
+const READ_ONLY=new Set(['login','verifytwofactorlogin','logout','getalldatabases','getmachinetree']);
+const $=id=>document.getElementById(id);
+const get=(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}};
+const set=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){msg('Память телефона переполнена, данные не сохранены.')}};
+const del=k=>{try{localStorage.removeItem(k)}catch(e){}};
+const uuid=()=>{const b=crypto.getRandomValues(new Uint8Array(16));b[6]=b[6]&15|64;b[8]=b[8]&63|128;const h=Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');return h.replace(/^(.{8})(.{4})(.{4})(.{4})/,'$1-$2-$3-$4-')};
+const AXIS={1:'H',2:'V',3:'A',4:'R'};
+const FIRST_MSG=$('wLoginMsg').textContent;
+
+let S=get('ws_session',null);   // {email,name,deviceToken,authToken,db}
+let C=get('ws_cache',null);     // {db,at,companies,areas,machines,points}
+let dbs=get('ws_dbs',[]);
+let tfa=null;                   // pending two-factor login, memory only
+let run=0;                      // drops answers that arrive after a database change or logout
+
+function msg(t){$('wMsg').textContent=t||''}
+class WsError extends Error{constructor(m,status){super(m);this.status=status}}
+
+async function post(path,body,sess=S){
+ if(!READ_ONLY.has(path))throw new WsError('Запрос '+path+' не разрешён: вкладка только читает.',0);
+ const h={'Content-Type':'application/json','cache-control':'no-cache'};
+ if(sess){if(sess.deviceToken)h['Device-Token']=sess.deviceToken;if(sess.authToken)h['Auth-Token']=JSON.stringify(sess.authToken);if(sess.db!=null)h['Database-Id']=String(sess.db)}
+ let r,t;
+ try{r=await fetch(API+path,{method:'POST',headers:h,body:body===undefined?undefined:JSON.stringify(body)});t=await r.text()}
+ catch(e){throw new WsError('Нет связи с сервером WiSER. ('+e.message+')',0)}
+ let d=null,ok=true;try{d=t?JSON.parse(t):null}catch(e){ok=false}
+ if(!r.ok)throw new WsError((d&&d.message)||'Сервер WiSER ответил '+r.status+'.',r.status);
+ if(!ok)throw new WsError('Сервер WiSER прислал ответ в неизвестном формате.',r.status);
+ return d;
+}
+
+// ---------------- login
+function stamp(){const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds())}
+function showTfa(on){$('wCreds').classList.toggle('hidden',on);$('wTfa').classList.toggle('hidden',!on);$('wTfaBack').classList.toggle('hidden',!on);$('wLoginB').textContent=on?'Подтвердить':'Войти';if(!on){tfa=null;$('wCode').value=''}}
+async function login(){
+ if($('wLoginB').disabled)return;
+ const email=$('wUser').value.trim(),password=$('wPwd').value,code=$('wCode').value.trim();
+ if(tfa?!code:(!email||!password)){$('wLoginMsg').textContent=tfa?'Введите код.':'Введите почту и пароль.';return}
+ $('wLoginB').disabled=true;$('wLoginMsg').textContent='Вход…';
+ try{
+  let d;
+  if(tfa)d=await post('verifytwofactorlogin',Object.assign({code},tfa),null);
+  else{
+   let pcId=get('ws_pc',null);if(!pcId){pcId=uuid();set('ws_pc',pcId)}
+   const deviceToken=uuid();
+   d=await post('login',{email,password,deviceToken,pcId,platform:'Web',software:'EI-Analytic',userDateTime:stamp(),coordinates:''},null);
+   if(d&&d.requiresTfa===true){
+    tfa={email:d.email||email,deviceToken:d.deviceToken||deviceToken,pcId:d.pcId||pcId,password};
+    showTfa(true);$('wLoginMsg').textContent=d.tfaMethod&&d.tfaMethod!=='email'?'Введите код из приложения-аутентификатора.':'Введите код из письма.';$('wCode').focus();return}
+   if(d&&d.requiresPasswordChange===true)throw new WsError('Сервер требует сменить пароль. Смените его в WiSER Vibe или на сайте EI-Analytic и войдите снова.',0);
+  }
+  if(!d||!d.authToken)throw new WsError((d&&d.message)||'Сервер не принял вход.',0);
+  S={email:d.email||email,name:d.name||'',deviceToken:d.deviceToken,authToken:d.authToken,db:null};
+  set('ws_session',S);set('ws_login',S.email);$('wPwd').value='';showTfa(false);
+  show();await loadAll();
+ }catch(e){$('wLoginMsg').textContent=e.message}
+ finally{$('wLoginB').disabled=false}
+}
+function drop(text){run++;S=null;C=null;dbs=[];for(const k of['ws_session','ws_cache','ws_dbs'])del(k);msg('');$('wFind').value='';$('wLoginMsg').textContent=text||FIRST_MSG;show()}
+function logout(){const old=S;drop();if(old)post('logout',undefined,old).catch(()=>{})}
+function failed(e){if(e.status===401)drop('Сессия WiSER закончилась. Войдите заново.');else msg(e.message)}
+
+// ---------------- databases and machine tree
+const dbName=d=>d.nameVisible||d.name||('База '+d.id);
+async function loadAll(){
+ const n=++run;$('wSyncB').disabled=true;msg('Загрузка списка баз…');
+ try{
+  const list=await post('getalldatabases');if(n!==run)return;
+  dbs=(Array.isArray(list)?list:[]).filter(d=>d&&d.id!=null).map(d=>({id:d.id,name:d.name,nameVisible:d.nameVisible}));set('ws_dbs',dbs);
+  if(!dbs.length){S.db=null;set('ws_session',S);C=null;del('ws_cache');show();msg('В этой учётной записи нет баз.');return}
+  if(!dbs.some(d=>String(d.id)===String(S.db)))S.db=dbs[0].id;
+  set('ws_session',S);show();await loadTree(n);
+ }catch(e){if(n===run)failed(e)}
+ finally{if(n===run)$('wSyncB').disabled=false}
+}
+async function loadTree(n){
+ msg('Загрузка машин и точек…');
+ const t=await post('getmachinetree');if(n!==run)return;
+ const arr=x=>Array.isArray(x)?x:[];
+ if(!t||!Array.isArray(t.machines))throw new WsError('Сервер прислал дерево машин в неизвестном виде.',0);
+ C={db:S.db,at:Date.now(),
+  companies:arr(t.companies).map(x=>({id:x.id,name:x.name})),
+  areas:arr(t.areas).map(x=>({id:x.id,name:x.name,CID:x.CID})),
+  machines:t.machines.map(x=>({id:x.id,name:x.name,AID:x.AID})),
+  points:arr(t.points).map(x=>({id:x.id,name:x.name,MC:x.MC,axis:x.axis}))};
+ set('ws_cache',C);msg('');show();
+}
+async function pickDb(){
+ const n=++run;S.db=dbs[$('wDb').selectedIndex].id;set('ws_session',S);C=null;del('ws_cache');show();$('wSyncB').disabled=true;
+ try{await loadTree(n)}catch(e){if(n===run)failed(e)}finally{if(n===run)$('wSyncB').disabled=false}
+}
+
+// ---------------- rendering
+const axes=p=>String(p.axis??'').split(',').map(a=>AXIS[Number(a)]).filter(Boolean).join(', ');
+function show(){
+ const on=!!S;$('wLogin').classList.toggle('hidden',on);$('wMain').classList.toggle('hidden',!on);$('wList').classList.toggle('hidden',!on||!C);
+ if(!on){$('wSyncB').disabled=false;return}
+ $('wWho').textContent=S.name||S.email;
+ const sel=$('wDb');sel.textContent='';for(const d of dbs){const o=document.createElement('option');o.textContent=dbName(d);o.selected=String(d.id)===String(S.db);sel.appendChild(o)}
+ if(C){if(!$('wMsg').textContent)msg('Машин: '+C.machines.length+', точек: '+C.points.length+'. Обновлено '+new Date(C.at).toLocaleString('ru-RU'));tree()}
+}
+function tree(){
+ const q=$('wFind').value.trim().toLowerCase(),box=$('wTree');box.textContent='';
+ const hit=t=>String(t??'').toLowerCase().includes(q);
+ const node=(name,open)=>{const d=document.createElement('details'),s=document.createElement('summary');s.textContent=name;d.open=open;d.appendChild(s);return d};
+ const by=(list,key)=>{const m=new Map();for(const x of list){const k=String(x[key]);if(!m.has(k))m.set(k,[]);m.get(k).push(x)}return m};
+ const pts=by(C.points,'MC'),mach=by(C.machines,'AID'),areas=new Map(C.areas.map(a=>[String(a.id),a])),comp=new Map(C.companies.map(c=>[String(c.id),c]));
+ let shown=0;
+ for(const [aid,ms] of mach){
+  const a=areas.get(aid),c=a&&comp.get(String(a.CID));const an=node([c&&c.name,a?a.name:'Без участка'].filter(Boolean).join(' · '),!!q||mach.size===1);
+  for(const m of ms){
+   const all=pts.get(String(m.id))||[],list=!q||hit(m.name)?all:all.filter(p=>hit(p.name));if(q&&!hit(m.name)&&!list.length)continue;
+   const mn=node((m.name||'Машина '+m.id)+' · точек: '+all.length,!!q&&!hit(m.name));
+   for(const p of list){const r=document.createElement('div');r.className='pt';const l=document.createElement('div');l.textContent=p.name||'Точка '+p.id;const x=document.createElement('span');x.textContent=axes(p);r.append(l,x);mn.appendChild(r)}
+   an.appendChild(mn);shown++}
+  if(an.children.length>1)box.appendChild(an)}
+ if(!shown){const e=document.createElement('div');e.className='cap';e.textContent=q?'Ничего не найдено.':'В этой базе нет машин.';box.appendChild(e)}
+}
+function diag(){$('dT').textContent='Машины и точки WiSER';$('dX').value=JSON.stringify(Object.assign({app:'wiser',base:dbName(dbs.find(d=>String(d.id)===String(C.db))||{id:C.db})},C),null,1);try{$('dlg').showModal()}catch(e){$('dlg').setAttribute('open','')}}
+
+// ---------------- wiring
+$('wUser').value=get('ws_login','');
+$('wLoginB').onclick=login;for(const id of['wPwd','wCode'])$(id).addEventListener('keydown',e=>{if(e.key==='Enter')login()});
+$('wTfaBack').onclick=()=>{showTfa(false);$('wLoginMsg').textContent=FIRST_MSG};
+$('wLogoutB').onclick=()=>{if(confirm('Выйти из WiSER?'))logout()};
+$('wSyncB').onclick=loadAll;$('wDb').onchange=pickDb;$('wFind').oninput=tree;$('wDiagB').onclick=diag;
+if(C&&(!S||String(C.db)!==String(S.db)))C=null;
+show();
+}
 </script>
 </body>
 </html>
