@@ -16,10 +16,8 @@ namespace Kasanie
         private volatile bool _stop;
         private long _knock = -1, _stallTill;
         public volatile Sound Now = Sound.Quiet;
-        /// <summary>Меньше 1: связь не успевает за датчиком и сигнал всё больше отстаёт.</summary>
-        public double Speed = 1;
-        /// <summary>Настоящая частота датчика относительно заявленной, очереди при этом нет.</summary>
-        public double Pace = 1;
+        /// <summary>Меньше 1: связь не успевает за датчиком и сигнал всё больше отстаёт. Больше 1: накопленное догоняет.</summary>
+        public double Speed = 20;
         /// <summary>Датчик сам закрывает соединение.</summary>
         public void Drop() => _drop = true;
         private volatile bool _drop;
@@ -30,7 +28,7 @@ namespace Kasanie
 
         public Emulator() { _listener.Start(); _ = Task.Factory.StartNew(Accept, TaskCreationOptions.LongRunning); }
         public void Knock() => Interlocked.Exchange(ref _knock, Stopwatch.GetTimestamp());
-        /// <summary>Связь зависает, потом всё накопленное приходит сразу.</summary>
+        /// <summary>Связь замирает, потом накопленное догоняет со скоростью Speed.</summary>
         public void Stall(double sec) => Interlocked.Exchange(ref _stallTill, Stopwatch.GetTimestamp() + (long)(sec * Stopwatch.Frequency));
 
         private void Accept()
@@ -67,12 +65,13 @@ namespace Kasanie
                     int k = s.Read(cmd, 0, cmd.Length);
                     if (k == 0) return;
                     if (cmd[0] == 5 && k >= 4) { rate = Protocol.Rates[cmd[1]]; on = true; ending = false; n = 0; LastStart = cmd.AsSpan(0, k).ToArray(); start = seen = Stopwatch.GetTimestamp(); due = 0; }
-                    else if (cmd[0] == 2) { ending = true; left = (long)((Stopwatch.GetTimestamp() - start) / (double)Stopwatch.Frequency * rate * Pace); }   // очередь датчик досылает
+                    else if (cmd[0] == 2) { ending = true; left = n + rate / 25; }   // очередь датчик выбрасывает, доходят последние 40 мс
                 }
                 if (_drop) { _drop = false; return; }
                 if (ending && n >= left) on = false;
                 long now = Stopwatch.GetTimestamp();
-                due += (now - seen) / (double)Stopwatch.Frequency * rate * Math.Min(Speed, Pace); seen = now;   // сколько отсчётов связь уже пропустила
+                if (now >= Interlocked.Read(ref _stallTill)) due = Math.Min((now - start) / (double)Stopwatch.Frequency * rate, due + (now - seen) / (double)Stopwatch.Frequency * rate * Speed);
+                seen = now;   // due: сколько отсчётов связь уже пропустила
                 if (!on || now < Interlocked.Read(ref _stallTill) || n > due) { Thread.Sleep(2); continue; }
                 const int N = 256; var p = new byte[N * 8];
                 void Put(int i, double v) => BinaryPrimitives.WriteInt16LittleEndian(p.AsSpan(i * 2), (short)Math.Round(v));

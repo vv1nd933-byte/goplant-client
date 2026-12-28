@@ -46,7 +46,7 @@ namespace Kasanie
 
         public MainForm(bool demo)
         {
-            Text = "Касание бронедиска 1.4";
+            Text = "Касание бронедиска 1.5";
             Journal.Open(Text); SuspendLayout(); AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi; Font = new Font("Segoe UI", 10f);
             ClientSize = new Size(1240, 780); MinimumSize = new Size(980, 640); StartPosition = FormStartPosition.CenterScreen;
 
@@ -89,7 +89,7 @@ namespace Kasanie
             _worksHelp = Help(
                 "1. Датчик поставьте заранее на магните на переднюю крышку, ближе к бронедиску, на чистый металл. К вращающимся частям не тянитесь.",
                 "2. Впишите обороты насоса. По ним программа ищет трение, которое повторяется раз в оборот.",
-                "3. Смотрите спектр, пока зазор заведомо есть. Когда он устоится и пройдёт 40 секунд, нажмите «Зафиксировать уровень». Расход и плотность не меняйте.",
+                "3. Смотрите спектр, пока зазор заведомо есть. Когда он устоится, нажмите «Зафиксировать уровень». Нужны 40 секунд сигнала: если нажать раньше, программа доберёт их и зафиксирует сама. Расход и плотность не меняйте.",
                 "Ползунок слева от графика меняет масштаб. «Авто» возвращает его к сигналу.",
                 "4. Подавайте понемногу и после каждой подачи ждите 5 секунд.",
                 "5. Загорелось «КАСАНИЕ»: сразу отведите на зазор из руководства и проверьте ещё 20 секунд.",
@@ -117,9 +117,9 @@ namespace Kasanie
             _wifi.Click += (s, e) => Open("ms-settings:network-wifi");
             _connect.Click += async (s, e) => { if (_link != null) Disconnect(null); else await Connect(Protocol.DefaultHost, Protocol.DefaultPort); };
             _demo.Click += async (s, e) => { if (_link != null) Disconnect(null); else await Demo(); };
-            _go.Click += (s, e) => { _session?.Next(); if (_session != null && _session.Stage == Stage.Off) _rpm.Focus(); if (_session != null && _session.Stage == Stage.Done) _voice.Play(_session.ResultTone == Tone.Good ? "step" : "bad"); Follow(false); };
+            _go.Click += (s, e) => { Journal.Add($"кнопка «{_go.Text}», обороты {_rpm.Text}"); _session?.Next(); if (_session != null && _session.Stage == Stage.Off) _rpm.Focus(); if (_session != null && _session.Stage == Stage.Done) _voice.Play(_session.ResultTone == Tone.Good ? "step" : "bad"); Follow(false); };
             _works.CheckedChanged += (s, e) => { Setup(); Follow(false); }; _rpm.TextChanged += (s, e) => { Setup(); Follow(false); };
-            _again.Click += (s, e) => { _session?.Learn(); Follow(false); };
+            _again.Click += (s, e) => { Journal.Add($"кнопка «{_again.Text}»"); _session?.Learn(); Follow(false); };
             _sound.CheckedChanged += (s, e) => _voice.On = _sound.Checked;
             _save.Click += async (s, e) => await Save();
             _gap.TextChanged += (s, e) => Turns(); _pitch.TextChanged += (s, e) => Turns(); Turns();
@@ -190,7 +190,7 @@ namespace Kasanie
             Set(_connect, on && !demo ? "Отключить" : "Подключить датчик"); _connect.Enabled = !_busy && !demo;
             Set(_demo, demo && on ? "Закончить демо" : "Демо"); _demo.Enabled = !_busy && (!on || demo);
             var stage = on ? _session.Stage : Stage.Off;
-            Set(_go, on ? _session.ButtonText : _works.Checked ? "Зафиксировать уровень" : "Замерить фон"); Set(_again, _works.Checked ? "Новый уровень" : "Фон заново"); bool could = _go.Enabled;
+            Set(_go, on ? _session.ButtonText : "Сначала подключите датчик"); Set(_again, _works.Checked ? "Новый уровень" : "Фон заново"); bool could = _go.Enabled;
             _go.Enabled = on && _session.Ready;
             if (_go.Enabled && !could && !(ActiveControl is TextBox)) _go.Focus();   // иначе пробел попал бы в «Фон заново»
             _go.BackColor = _go.Enabled ? Blue : Color.FromArgb(160, 170, 200);
@@ -207,6 +207,8 @@ namespace Kasanie
             (Tone Tone, string Title, string Text) v = _busy ? (Tone.None, "Подключаюсь", _noAddress ? "Жду адрес от Wi-Fi датчика, до 20 секунд…" : "Ищу датчик…") : s == null ? (_note == null ? Tone.None : Tone.Bad, "Нет датчика", _note ?? "Подключите датчик или включите демо.") : s.View();
             bool lost = s != null && (_link.Waiting || _link.Silent);
             if (lost) v = (Tone.Warn, "Нет данных", _link.Waiting ? "Связь пропала, подключаюсь снова. Не подавайте узел." : "Сигнал задержался. Не подавайте узел.");
+            else if (s != null && (s.Stage == Stage.Watch || s.Stage == Stage.Check) && _link.LagSec > 1 && v.Tone != Tone.Bad)
+            { lost = true; v = (Tone.Warn, "Сигнал опаздывает", $"Слышно то, что было {_link.LagSec:0} с назад. Не подавайте узел, подождите."); }
             Set(_title, v.Title); Set(_text, v.Text); Fit(false);
             var back = v.Tone switch { Tone.Good => Good, Tone.Bad => Bad, Tone.Warn => Warn, _ => Color.White };
             if (_state.BackColor != back) { _state.BackColor = back; _title.ForeColor = _text.ForeColor = v.Tone == Tone.Good || v.Tone == Tone.Bad ? Color.White : Ink; }
@@ -255,7 +257,7 @@ namespace Kasanie
                 if (_emulator == null && Network.Local(host) == null) { _noAddress = true; await Network.Wait(host, 20); _noAddress = false; }
                 await link.Open();
                 var s = new Session(link.Rate, Protocol.DefaultCalibration / Protocol.Sensitivity, _emulator != null);
-                link.Samples += s.Push; link.Gap += s.Lose; link.Lost += t => Ui(() => { if (_link == link) Disconnect(t); });
+                s.Log += Journal.Add; link.Samples += s.Push; link.Gap += s.Lose; link.Lost += t => Ui(() => { if (_link == link) Disconnect(t); });
                 _link = link; _session = _saved = s; _shown = null; Setup(); Limits(); _was = Stage.Off; _knocked = false;
                 link.Start(); Awake(true);
             }

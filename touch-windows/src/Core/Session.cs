@@ -32,7 +32,8 @@ namespace Kasanie
         private Background _bg; private Contact _contact;                     // вал крутят рукой
         private Track _track; private Usual _usual; private Running _run;     // насос работает
         private readonly List<Track.Result> _noises = new List<Track.Result>(); private double _hot, _all;
-        private bool _works; private double _rpm; private bool _noRpm; private Heard? _now;
+        private readonly List<double[]> _raw = new List<double[]>();          // кадры до фиксации, null: разрыв. По ним шум пересчитывается под новые обороты
+        private bool _works; private double _rpm; private bool _noRpm, _armed; private Heard? _now;
         private Record _learned, _watched;
         private double _checkSec; private bool _checkTouch, _checkRepeat, _checkLost; private double _g;
         private (Tone, string, string) _result;
@@ -50,6 +51,12 @@ namespace Kasanie
             lock (_lock)
             {
                 _noRpm = false; if (works == _works && rpm == _rpm) return;
+                if (works && _works && Stage == Stage.Off)      // набранное остаётся, меняется только счёт по оборотам
+                {
+                    _rpm = rpm; _armed = false; _noises.Clear(); _track = NewTrack();
+                    if (_track != null) foreach (var l in _raw) Noise(l);
+                    return;
+                }
                 if (Stage != Stage.Off) Event("режим изменён");
                 _works = works; _rpm = rpm; Prepare();
             }
@@ -58,10 +65,22 @@ namespace Kasanie
         /// <summary>Прежний уровень забыт. На работающем насосе шум сразу копится дальше, всегда помнятся последние 40 с.</summary>
         private void Prepare()
         {
-            Stage = Stage.Off; _bg = null; _usual = null; _contact = null; _run = null; _now = null; _trigger = null; _watched = null; Reference = null;
+            Stage = Stage.Off; _armed = false; _raw.Clear(); _bg = null; _usual = null; _contact = null; _run = null; _now = null; _trigger = null; _watched = null; Reference = null;
             _quiet.Clear(); _turning.Clear(); _noises.Clear(); _spectra.Clear(); _trace.Clear(); _hot = _all = 0; _analyzer.Reset();
-            _track = _works && _rpm >= MinRpm && _rpm <= MaxRpm ? new Track(_rpm) : null;
+            _track = NewTrack();
             _levels = new Levels(_rate, _g, _works ? Detector.Fine : Detector.Frame); _learned = _works ? new Record() : null;
+        }
+
+        private Track NewTrack() => _works && _rpm >= MinRpm && _rpm <= MaxRpm ? new Track(_rpm) : null;
+        private void Noise(double[] l)
+        {
+            if (l == null) { _track.Reset(); return; }
+            var noise = _track.Push(l); if (noise != null) { _noises.Add(noise); if (_noises.Count > Most) _noises.RemoveAt(0); }
+        }
+        private void Raw(double[] l)
+        {
+            _raw.Add(l); if (_raw.Count > Detector.Span + Most * Detector.Step) _raw.RemoveAt(0);
+            if (_track != null) Noise(l);
         }
 
         /// <summary>Пороги зон: во сколько раз сигнал больше исходного, по порядку Reference.Names.</summary>
@@ -72,8 +91,9 @@ namespace Kasanie
         public Reference Reference { get; private set; }
         public (double Ratio, int Line)[] Ratios { get { lock (_lock) return Listening ? _trigger?.Now : null; } }
         public Zone Zone { get { lock (_lock) return Listening && _trigger != null ? _trigger.Zone : Zone.None; } }
-        /// <summary>Главную кнопку можно нажать. Без оборотов тоже: тогда View попросит их вписать.</summary>
-        public bool Ready { get { lock (_lock) return Stage != Stage.Quiet && Stage != Stage.Turn && !(Stage == Stage.Off && _works && _track != null && Missing > 0); } }
+        /// <summary>Главную кнопку можно нажать. Раньше времени тоже: уровень зафиксируется сам, как только наберётся.</summary>
+        public bool Ready { get { lock (_lock) return Stage != Stage.Quiet && Stage != Stage.Turn && !_armed; } }
+        private double MissingSec => Math.Ceiling(Missing * Analyzer.StepSec);
         private int Missing => Enough - Math.Min(_noises.Count, _spectra.Count);
 
         public Heard? State { get { lock (_lock) return Listening ? _now : null; } }
@@ -100,19 +120,22 @@ namespace Kasanie
                     for (int k = 0; k < 3; k++) foreach (short v in c[k]) if (v > 32000 || v < -32000) _hot++;
                 }
                 _levels.Push(c, Level); _analyzer.Push(c, Seen);
+                if (_armed && Missing <= 0) Fix();
             }
         }
 
         /// <summary>Часть сигнала пропала.</summary>
         public void Lose()
         {
-            lock (_lock) { _levels.Reset(); _analyzer.Reset(); _contact?.Gap(); _track?.Reset(); _run?.Gap(); if (Stage == Stage.Check && !_works) _checkLost = true;    // на ходу секунды без сигнала просто не засчитываются
+            lock (_lock) { _levels.Reset(); _analyzer.Reset(); _contact?.Gap(); if (_works && Stage == Stage.Off) Raw(null); else _track?.Reset(); _run?.Gap(); if (Stage == Stage.Check && !_works) _checkLost = true;    // на ходу секунды без сигнала просто не засчитываются
                 if (_works && _now != Heard.Touch) _now = null;   // прежний ответ уже не про то, что сейчас
                 if (_contact != null || _run != null) AddTrace(null); }
         }
 
         private void AddTrace(double? v) { _trace.Add(v); if (_trace.Count > TraceLength) _trace.RemoveAt(0); }
-        private void Event(string s) { _events.Add((DateTime.Now, s)); if (_events.Count > 500) _events.RemoveAt(0); }
+        /// <summary>Каждое событие, для журнала.</summary>
+        public event Action<string> Log;
+        private void Event(string s) { Log?.Invoke(s); _events.Add((DateTime.Now, s)); if (_events.Count > 500) _events.RemoveAt(0); }
 
         private void Seen(Spectra s)
         {
@@ -138,9 +161,7 @@ namespace Kasanie
             {
                 case Stage.Quiet:
                     _quiet.Add(l); if (_quiet.Count * Detector.Frame >= QuietSec) Stage = Stage.Hand; break;
-                case Stage.Off when _track != null:
-                    var noise = _track.Push(l); if (noise != null) { _noises.Add(noise); if (_noises.Count > Most) _noises.RemoveAt(0); }
-                    break;
+                case Stage.Off when _works: Raw(l); break;
                 case Stage.Turn:
                     _turning.Add(l);
                     if (_turning.Count * Detector.Frame >= TurnSec) { _bg = new Background(_quiet, _turning); if (_spectra.Count > 0) Reference = new Reference(_spectra); Listen(Stage.Watch); }
@@ -181,8 +202,8 @@ namespace Kasanie
         private void Fix()
         {
             if (_track == null) { _noRpm = true; return; }
-            if (Missing > 0) return;
-            _usual = new Usual(_noises) { Hot = _hot > _all * 1e-4 }; Reference = new Reference(_spectra);
+            if (Missing > 0) { _armed = true; Event($"фиксация уровня через {MissingSec:0} с"); return; }
+            _armed = false; _raw.Clear(); _usual = new Usual(_noises) { Hot = _hot > _all * 1e-4 }; Reference = new Reference(_spectra);
             Event($"уровень зафиксирован, {_rpm:0.#} об/мин"); Listen(Stage.Watch);
         }
 
@@ -227,7 +248,7 @@ namespace Kasanie
 
         public string ButtonText => Stage switch
         {
-            Stage.Off => _works ? "Зафиксировать уровень" : "Замерить фон", Stage.Hand => "Кручу, запомнить фон", Stage.Watch => "Отвёл колесо, проверить",
+            Stage.Off => _works ? _armed ? $"Зафиксируется через {MissingSec:0} с" : "Зафиксировать уровень" : "Замерить фон", Stage.Hand => "Кручу, запомнить фон", Stage.Watch => "Отвёл колесо, проверить",
             Stage.Check => _works ? "Закончить проверку" : "Оборот сделан", Stage.Done => "Продолжить контроль", _ => "Идёт замер"
         };
 
@@ -239,7 +260,8 @@ namespace Kasanie
                 {
                     case Stage.Off when _noRpm: return (Tone.Warn, "Обороты?", $"Впишите обороты насоса, от {MinRpm} до {MaxRpm} в минуту. Не двигателя, если между ними ремни.");
                     case Stage.Off when _works: return (Tone.None, "Калибровка", _track == null ? "Впишите обороты насоса. Спектр внизу уже живой."
-                        : Missing > 0 ? $"Смотрите спектр и не трогайте регулировку. До фиксации {Math.Ceiling(Missing * Analyzer.StepSec):0} с."
+                        : _armed ? $"Не трогайте регулировку. Уровень зафиксируется сам через {MissingSec:0} с."
+                        : Missing > 0 ? $"Смотрите спектр и не трогайте регулировку. Кнопку можно нажать сейчас, уровень зафиксируется через {MissingSec:0} с."
                         : "Последние 40 секунд набраны. Если спектр устоялся и зазор заведомо есть, зафиксируйте уровень.");
                     case Stage.Off: return (Tone.None, "Готов", "Зазор заведомо есть, вал стоит, рядом никто не стучит. Нажмите кнопку.");
                     case Stage.Quiet: return (Tone.None, "Тишина", $"Не трогайте насос. Осталось {Math.Ceiling(QuietSec - _quiet.Count * Detector.Frame):0} с.");

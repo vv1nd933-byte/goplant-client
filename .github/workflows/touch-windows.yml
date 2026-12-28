@@ -34,5 +34,5 @@ jobs:
           Get-Content publish\zhurnal.txt -Encoding UTF8 | Select-Object -First 25
           if (-not (Select-String -Path publish\zhurnal.txt -Pattern 'подтверждать каждый пакет: да' -Encoding UTF8 -Quiet)) { throw 'packets are not acknowledged at once' }
           "title: $($p.MainWindowTitle)"
-          if ($p.MainWindowTitle -notlike '*1.4') { throw 'another window is shown' }
+          if ($p.MainWindowTitle -notlike '*1.5') { throw 'another window is shown' }
           Stop-Process $p

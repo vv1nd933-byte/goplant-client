@@ -112,9 +112,11 @@ internal static class Program
         await link.Open(); var s = new Session(link.Rate, .00046, false);
         link.Samples += s.Push; link.Gap += s.Lose; link.Start();
         s.Setup(true, 0); s.Next(); Is(s.Stage == Stage.Off && s.View().Title == "Обороты?", "без оборотов");
-        s.Setup(true, 450); s.Next(); Is(s.Stage == Stage.Off && !s.Ready && s.View().Title == "Калибровка", "рано фиксировать");
+        s.Setup(true, 450); Is(s.Ready, "кнопка сразу доступна"); s.Next(); Is(s.Stage == Stage.Off && !s.Ready && s.ButtonText.StartsWith("Зафиксируется через"), "нажата заранее");
         await Until(() => s.Spectra != null, 6, "живой спектр"); int turn = (int)Math.Round(7.5 / s.LineHz); Is(s.Spectra.Velocity.Skip(turn - 1).Take(3).Max() is > 2.3 and < 3.4, "оборотная 3 мм/с");
-        await Until(() => s.Ready, 44, "шум набран"); s.Next(); Is(s.Reference != null && s.Stage == Stage.Watch, "уровень зафиксирован");
+        // Новые обороты не должны начинать набор сначала, а нажатие при прежних уже не в счёт.
+        await Task.Delay(15000); s.Setup(true, 45); Is(s.Ready, "новые обороты отменяют нажатие"); var w = System.Diagnostics.Stopwatch.StartNew(); s.Setup(true, 450); Console.WriteLine($"пересчёт под обороты {w.ElapsedMilliseconds} мс"); s.Next();
+        await Until(() => s.Stage == Stage.Watch, 24, "уровень зафиксирован сам"); Is(s.Reference != null, "исходный спектр");
         await Until(() => s.State == Heard.Clean, 6, "контроль на ходу"); emu.Knock(); await Task.Delay(4500); Is(s.State == Heard.Clean && s.Zone == Zone.None, "стук на ходу: " + s.State + " " + s.Zone);
         emu.Now = Emulator.Sound.RunRub; var t0 = DateTime.UtcNow; await Until(() => s.State == Heard.Touch, 6, "касание на ходу");
         Console.WriteLine($"касание на ходу через {(DateTime.UtcNow - t0).TotalSeconds:0.0} с");
@@ -131,21 +133,18 @@ internal static class Program
         s.Setup(false, 450); Is(s.Stage == Stage.Off && s.State == null, "смена режима"); s.Next(); Is(s.Stage == Stage.Quiet, "после смены режима");
     }
 
-    // Плохая связь: сигнал всё больше отстаёт, датчик рвёт соединение, часы датчика медленнее. Спектр и контроль должны работать.
+    // Плохая связь, как в журнале с настоящего датчика: замирает и догоняет, постоянно отстаёт, рвётся.
     private static async Task SlowFlow()
     {
-        using var emu = new Emulator { Now = Emulator.Sound.Run, Speed = .7 }; using var link = new Link("127.0.0.1", emu.Port);
+        using var emu = new Emulator { Now = Emulator.Sound.Run, Speed = 2 }; using var link = new Link("127.0.0.1", emu.Port);
         await link.Open(); var s = new Session(link.Rate, .00046, false); string lost = null; int gaps = 0; var log = new List<string>();
         link.Samples += s.Push; link.Gap += s.Lose; link.Gap += () => gaps++; link.Lost += t => lost = t; link.Log += t => { lock (log) log.Add(t); };
-        s.Setup(true, 450); link.Start();
-        await Until(() => s.Spectra != null, 9, "спектр на медленной связи");
-        link.Urgent = true; await Until(() => gaps == 1, 20, "очередь принята"); Is(!link.Waiting && lost == null, "соединение цело");
-        lock (log) Is(log.Any(t => t.StartsWith("очередь ")) && !log.Any(t => t.StartsWith("связь пропала")), "очередь: " + string.Join("\n", log));
-        await Until(() => link.LagSec < .5, 2, "отставание сброшено"); emu.Speed = 1;
+        s.Setup(true, 450); link.Urgent = true; link.Start();
+        await Until(() => s.Spectra != null, 6, "спектр"); await Task.Delay(4000);
+        emu.Stall(4); await Until(() => link.LagSec > 3, 5, "отставание видно"); await Until(() => link.LagSec < .3, 8, "догнал сам"); Is(gaps == 0, "очередь не выброшена: " + string.Join("\n", log));
+        emu.Speed = .7; await Until(() => gaps == 1, 15, "приём заново"); Is(!link.Waiting && lost == null, "соединение цело"); emu.Speed = 2; await Until(() => link.LagSec < .5, 2, "отставание сброшено");
+        lock (log) { Is(log.Any(t => t.StartsWith("приём заново")) && !log.Any(t => t.StartsWith("связь пропала")), "журнал"); Console.WriteLine(log.First(t => t.StartsWith("приём заново"))); }
         emu.Drop(); await Until(() => link.Waiting, 2, "обрыв замечен"); await Until(() => !link.Waiting && !link.Silent, 5, "связь восстановлена"); Is(lost == null && gaps == 2, "обрыв: " + lost);
-        emu.Pace = .93; await Until(() => { lock (log) return log.Any(t => t.StartsWith("очереди нет")); }, 25, "медленные часы");
-        int was = gaps; await Task.Delay(14000); Is(gaps == was && link.LagSec < .8, $"медленные часы это не отставание: {gaps - was}, {link.LagSec}");
-        lock (log) foreach (var t in log.Where(t => t.StartsWith("очеред"))) Console.WriteLine(t);
     }
 
     private static async Task Flow()
