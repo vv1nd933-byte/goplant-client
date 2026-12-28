@@ -28,4 +28,4 @@
 
 ## Сборка
 
-.NET 8 SDK: `dotnet publish src/App/App.csproj -c Release -o publish`. Проверки: `dotnet run --project tests` и `node tests/compare.js <путь к Check.dll>`, вторая сверяет расчёт для вала рукой с `touch-android` (в приложении для Android режима «Насос работает» пока нет).
+`-p:Folder=true` собирает exe меньше 25 МБ и библиотеки рядом с ним: так новую версию можно положить прямо в папку на компьютере. .NET 8 SDK: `dotnet publish src/App/App.csproj -c Release -o publish`. Проверки: `dotnet run --project tests` и `node tests/compare.js <путь к Check.dll>`, вторая сверяет расчёт для вала рукой с `touch-android` (в приложении для Android режима «Насос работает» пока нет).

@@ -22,4 +22,5 @@
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <ProjectReference Include="..\Core\Core.csproj" />
   </ItemGroup>
+  <Import Project="Folder.targets" />
 </Project>
