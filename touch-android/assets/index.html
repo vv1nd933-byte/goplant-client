@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Касание</title>
+<style>
+*{box-sizing:border-box;min-width:0}
+:root{color-scheme:light;--bg:#fff;--ink:#0b0f1a;--mut:#5a6275;--zone:#eef2ff;--line:#d6ddf2;--blue:#1240e0;--good:#14894a;--warn:#ffd84a;--crit:#d0241c}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;overflow-x:clip}
+header{background:var(--blue);color:#fff;padding:12px 16px}
+h1{font:600 22px/1.1 system-ui,sans-serif;margin:0}
+h2{font:600 18px/1.2 system-ui,sans-serif;margin:0 0 8px}
+main{max-width:760px;margin:0 auto;padding:12px 14px 40px;display:grid;gap:14px}
+section{background:var(--zone);border-radius:12px;padding:14px}
+button,input{font:inherit;font-size:16px;border-radius:10px}
+button{min-height:48px;padding:8px 14px;border:0;background:var(--blue);color:#fff;font-weight:600;cursor:pointer}
+button.sec{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+button:disabled{opacity:.4}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #7da0ff;outline-offset:2px}
+input{min-height:44px;padding:8px 10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row>button{flex:1 1 140px}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
+.cap{font-size:14px;color:var(--mut);margin:8px 0 2px}
+.hidden{display:none!important}
+.note{background:var(--warn);color:#101418;border-radius:12px;padding:12px 14px;font-size:15px}
+label{font-size:14px;color:var(--mut)}
+canvas{width:100%;height:120px;display:block;background:var(--bg);border-radius:10px}
+#state{border-radius:12px;padding:18px 14px;min-height:178px;display:flex;flex-direction:column;justify-content:center;text-align:center;background:var(--bg);border:3px solid var(--line);margin-bottom:10px}
+#state b{font-size:42px;line-height:1.1;overflow-wrap:anywhere}#state span{font-size:17px;line-height:1.35;margin-top:8px}
+#state.good{background:var(--good);border-color:var(--good);color:#fff}#state.warn{background:var(--warn);border-color:var(--warn);color:#101418}#state.crit{background:var(--crit);border-color:var(--crit);color:#fff}
+#go{width:100%;min-height:64px;font-size:19px}
+ol{margin:8px 0 0;padding-left:22px}li{margin:6px 0}summary{font:600 18px/1.3 system-ui,sans-serif;min-height:32px;cursor:pointer}
+#log{font-size:14px;margin:8px 0 0;padding:0;list-style:none}#log li{margin:2px 0}
+</style>
+</head>
+<body>
+<header><h1>Касание бронедиска</h1></header>
+<main>
+<div id="noApp" class="note hidden">Браузер не умеет подключаться к WiSER 3X по Wi-Fi. Для работы нужно приложение, здесь есть только «Демо».</div>
+
+<section>
+ <div class="row"><button id="conn">Подключить датчик</button><button id="demo" class="sec">Демо</button></div>
+ <div class="cap" id="info" role="status">Включите датчик и Wi-Fi на телефоне. Телефон сам предложит сеть EIWISER.</div>
+</section>
+
+<section>
+ <div id="state" role="status" aria-live="polite"><b></b><span></span></div>
+ <button id="go" disabled></button>
+ <div class="row" style="margin-top:8px"><button id="again" class="sec" disabled>Фон заново</button><button id="mute" class="sec"></button></div>
+ <div class="cap">Громкость трения за 30 с. Красная линия: порог касания.</div>
+ <canvas id="trace" aria-label="Громкость трения относительно порога касания"></canvas>
+ <ul id="log"></ul>
+</section>
+
+<section>
+ <details open><summary>Как работать</summary>
+ <ol>
+  <li><strong>Насос остановлен и заблокирован от пуска.</strong> Вал крутят только вручную. На работающем насосе программа не годится: шум потока громче касания.</li>
+  <li>Поставьте датчик на магните на переднюю крышку, как можно ближе к бронедиску. Место очистите до металла. Не ставьте на патрубок за резиновым уплотнением.</li>
+  <li>Пока зазор заведомо есть, замерьте тишину и фон вращения.</li>
+  <li>Проверьте датчик: поскребите отвёрткой по корпусу у бронедиска. Должно загореться «КАСАНИЕ». Если нет, переставьте датчик.</li>
+  <li>Подавайте узел подшипников вперёд понемногу и после каждой подачи проворачивайте вал на полный оборот.</li>
+  <li>Когда загорится «КАСАНИЕ», отведите колесо на зазор из руководства насоса, затяните узел и проверьте ещё одним полным оборотом.</li>
+ </ol></details>
+ <p class="cap">Программа слышит само касание. Сколько осталось до него, она не знает. Резиновый бронедиск трётся тихо, и касание можно пропустить.</p>
+</section>
+
+<section>
+ <h2>На сколько отвести гайку</h2>
+ <div class="two">
+  <div><label for="gap">Зазор по руководству, мм</label><input id="gap" inputmode="decimal" autocomplete="off"></div>
+  <div><label for="pitch">Шаг резьбы винта, мм</label><input id="pitch" inputmode="decimal" autocomplete="off"></div>
+ </div>
+ <div id="turns" class="cap" role="status">Введите оба числа.</div>
+</section>
+
+<section>
+ <h2>Запись</h2>
+ <label for="name">Насос</label><input id="name" placeholder="Например: 427" autocomplete="off" maxlength="60">
+ <div class="row" style="margin-top:10px"><button id="share" disabled>Поделиться записью</button><button id="save" class="sec" disabled>Сохранить в телефон</button></div>
+ <div class="cap" id="msg" role="status">Фон и последняя минута контроля, файлы .anl для AnlViewer.</div>
+</section>
+</main>
+<script>
+{
+// ================= Contact of the impeller with the front liner, heard by WiSER 3X =================
+// The pump is stopped and its shaft is turned by hand. The page learns how the turning sounds while the clearance
+// is certain and then reports friction that is louder. It cannot tell the distance that is left before the contact.
+// The app gives the socket and the files as window.BumpNative and calls window.wiserTcp back (see bump-android).
+
+// <detector>
+const BANDS=[[60,400],[1000,2500],[2500,5000],[5000,10000]]; // the first one only helps to see whether the shaft turns
+const FRAME=.05,WINDOW=10,LONG=5;     // s; a contact is at least LONG loud frames out of WINDOW
+const FALL=8;                         // dB; frames that much below the loudest one in the window are its ringing, not friction
+const FADE=4;                         // dB; a sound that gets this much weaker within the window is a tail of a strong blow
+const JUMP=20,DEAF=10;                // a rise by JUMP dB at once is a knock: the next DEAF frames may be its ringing or an overloaded sensor
+const REPEAT=3,REPEAT_SEC=20;         // so many short sounds in so many seconds may be a light contact once a turn
+const HOLD=1.5;                       // s the contact stays reported
+const sorted=a=>Float64Array.from(a).sort(),part=(s,p)=>s[Math.min(s.length-1,Math.floor(s.length*p))];
+
+// Second-order Butterworth section, applied twice.
+function section(type,f,rate){const w=2*Math.PI*f/rate,c=Math.cos(w),q=Math.sin(w)/Math.SQRT2,k=type==='high'?(1+c)/2:(1-c)/2,a=1+q;
+ return[k/a,(type==='high'?-2:2)*k/a,k/a,-2*c/a,(1-q)/a]}
+// Turns samples (three axes, counts) into levels of every band, dB relative to 1 g, one per 50 ms.
+class Levels{
+ constructor(rate,g){this.g=g;this.size=Math.round(rate*FRAME);
+  this.sos=BANDS.map(([lo,hi])=>{const h=section('high',lo,rate),l=section('low',hi,rate);return[h,h,l,l]});this.reset()}
+ reset(){this.z=BANDS.map(()=>[0,1,2].map(()=>new Float64Array(8)));this.sum=BANDS.map(()=>0);this.n=0;this.first=null;this.skip=4} // the filters settle first
+ push(c,out){const len=c[0].length;if(!this.first)this.first=[0,1,2].map(k=>c[k][0]);
+  for(let from=0;from<len;){const to=Math.min(len,from+this.size-this.n);
+   for(let b=0;b<BANDS.length;b++){const sos=this.sos[b];let e=0;
+    for(let k=0;k<3;k++){const x=c[k],z=this.z[b][k],o=this.first[k];
+     for(let i=from;i<to;i++){let v=x[i]-o;for(let s=0;s<4;s++){const q=sos[s],y=q[0]*v+z[2*s];z[2*s]=q[1]*v-q[3]*y+z[2*s+1];z[2*s+1]=q[2]*v-q[4]*y;v=y}e+=v*v}}
+    this.sum[b]+=e}
+   this.n+=to-from;from=to;
+   if(this.n===this.size){if(this.skip)this.skip--;else out(this.sum.map(e=>10*Math.log10(e/this.size*this.g*this.g+1e-12)));this.sum.fill(0);this.n=0}}}
+}
+// quiet, turning: levels collected with the shaft still and turning.
+function background(quiet,turning){
+ const q=BANDS.map((_,b)=>part(sorted(quiet.map(l=>l[b])),.5)),t=BANDS.map((_,b)=>sorted(turning.map(l=>l[b])));
+ const mid=t.map(s=>part(s,.5)),high=t.map(s=>part(s,.95)),rise=mid.map((m,b)=>m-q[b]);
+ const ear=rise.indexOf(Math.max(...rise)); // the band where turning is heard best
+ return{quiet:q,mid,high,limit:mid.map((m,b)=>Math.max(m+8,high[b]+4)),ear,rise:rise[ear],
+  hearsTurning:rise[ear]>=4,uneven:high.slice(1).some((h,b)=>h-mid[b+1]>12)}}
+class Contact{
+ constructor(bg){this.bg=bg;this.frames=[];this.n=0;this.deaf=0;this.touchAt=-1e9;this.shorts=[];this.run=null;this.cold=0;this.touches=0;this.turned=0;this.slow=[]}
+ gap(){this.frames=[];this.run=null;this.slow=[]} // samples were lost
+ push(l){
+  const{limit,quiet,ear,rise,hearsTurning}=this.bg,F=this.frames,t=this.n++*FRAME;
+  if(F.length>1&&l.some((v,b)=>b&&v>limit[b]&&v-Math.min(...F.slice(-2).map(f=>f[b]))>JUMP))this.deaf=DEAF;
+  F.push(l);l.ringing=this.deaf-->0;if(F.length>WINDOW)F.shift();
+  const calm=F.filter(f=>!f.ringing),half=calm.length>>1,mean=(a,b)=>a.reduce((s,f)=>s+f[b],0)/a.length;
+  let over=-1e9,long=false;
+  for(let b=1;b<BANDS.length;b++){over=Math.max(over,l[b]-limit[b]);const top=Math.max(...calm.map(f=>f[b]));
+   if(calm.filter(f=>f[b]>limit[b]&&f[b]>top-FALL).length>=LONG&&mean(calm.slice(-half),b)>mean(calm.slice(0,half),b)-FADE)long=true}
+  if(over>0){this.cold=0;if(!this.run)this.run={at:t,long:false}}else this.cold++;
+  if(long){if(t-this.touchAt>HOLD)this.touches++;this.touchAt=t;if(this.run)this.run.long=true}
+  if(this.run&&this.cold>=3){if(!this.run.long)this.shorts.push(this.run.at);this.run=null}
+  this.shorts=this.shorts.filter(s=>t-s<REPEAT_SEC);
+  this.slow.push(l[ear]);if(this.slow.length>30)this.slow.shift();
+  const turning=!hearsTurning||part(sorted(this.slow),.5)>quiet[ear]+rise/3||over>0;if(turning)this.turned++;
+  const last=this.shorts[this.shorts.length-1];
+  const state=t-this.touchAt<HOLD?'touch':this.shorts.length>=REPEAT?'repeat':over>0||t-last<HOLD?'knock':turning?'clean':'still';
+  return{state,over,t}}
+}
+// </detector>
+
+const $=id=>document.getElementById(id),say=(id,t)=>{$(id).textContent=t};
+const get=(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}};
+const set=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const p2=n=>String(n).padStart(2,'0'),num=(v,d=1)=>v.toFixed(d).replace('.',',');
+const app=window.BumpNative;
+const QUIET_SEC=5,TURN_SEC=20,CHECK_SEC=10,KEEP_SEC=60,LAG_MS=800;
+
+let conn=null;       // {demo,ready,version,serial,battery,cal,rate,buf,...}
+let stage='off';     // off | quiet | hand (waiting for the shaft) | turn | watch | check | done
+let levels=null,quiet=[],turning=[],bg=null,contact=null,seen=null,result=null,note='';
+let trace=[],events=[],sound=get('tc_sound',true),sharing=false;
+let learned=null,watched=null; // recordings: {at,parts,len}
+
+// ---------------- sound: the person looks at the wrench, not at the phone
+let ac=null;
+function unlock(){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}}
+function beep(f,sec,vol){try{if(!ac||!sound)return;const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;o.type='square';o.frequency.value=f;g.gain.setValueAtTime(vol,t);g.gain.setValueAtTime(vol,t+sec*.7);g.gain.linearRampToValueAtTime(0,t+sec);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+sec)}catch(e){}}
+let told=0,toldState='';
+// Contact: loud frequent beeps. All clear: a quiet tick every 2 s, so that silence means a lost sensor.
+function voice(s){const now=performance.now(),every={touch:220,repeat:900,clean:2000,still:2000,lost:700}[s];
+ if(!every){toldState=s;return}if(s===toldState&&now-told<every)return;if(s==='touch'&&toldState!=='touch'&&navigator.vibrate)navigator.vibrate(300);
+ told=now;toldState=s;if(s==='touch')beep(1800,.14,.3);else if(s==='repeat')beep(1200,.1,.2);else if(s==='lost')beep(260,.35,.25);else beep(700,.03,.06)}
+
+// ---------------- connection and WiSER 3X protocol, as in bump-android
+const b64=u=>{let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(s)};
+const send=(...bytes)=>{if(conn&&!conn.demo)app.send(b64(Uint8Array.from(bytes)))};
+function connect(){
+ if(conn){disconnect('Датчик отключён.');return}
+ if(!app){say('info','Подключение работает только в приложении для Android.');return}
+ unlock();conn={demo:false,ready:false,version:0,cal:.045,buf:new Uint8Array(0)};say('info','Ищу датчик…');app.open();draw()}
+function disconnect(text){const c=conn;if(!c)return;const lost=stage!=='off'&&stage!=='done';
+ clearTimeout(c.timer);clearInterval(c.pull);clearInterval(c.play);clearInterval(c.watch);if(c.ready&&!c.demo)halt();conn=null;if(!c.demo)app.close();
+ stage='off';levels=contact=seen=null;note=lost&&!c.closing?text:'';if(note){told=0;beep(260,.8,.3)}say('info',text);draw()}
+function ready(){
+ if(conn.again){conn.again=conn.wait=false;clearTimeout(conn.timer);stream();return}
+ if(conn.ready)return;clearTimeout(conn.timer);begin()}
+function begin(){const c=conn;c.ready=true;c.rate=c.version>=3?24000:48000;c.seen=Date.now();note=''; // 24 kHz halves the traffic: Wi-Fi often cannot carry 48
+ bg=result=null;stage='off';levels=new Levels(c.rate,c.cal/100);
+ c.watch=setInterval(()=>{if(Date.now()-c.seen>3000)disconnect('Датчик перестал присылать данные. Подключитесь ещё раз.');else if(Date.now()-c.seen>700&&stage==='watch')voice('lost')},300);
+ stream();draw()}
+function stream(){conn.t0=0;conn.n=0;if(conn.demo)play();else if(conn.version>=3)send(5,2,1,0);else if(conn.version===2)send(1,0,0,0);else send(1)}
+const halt=()=>conn.version>=2?send(2,0,0,0):send(2);
+// Wi-Fi was slower than the sensor and the signal is late. An old signal is dangerous here, so the queue is dropped.
+function restart(){const c=conn;halt();c.wait=true;lose();const t=c.last=Date.now();c.late=(c.late||0)+1;
+ const look=()=>{if(conn!==c)return;c.seen=Date.now();
+  if(Date.now()-c.last>200){c.wait=false;stream();return}
+  if(Date.now()-t<1200){setTimeout(look,40);return}
+  c.version=0;c.buf=new Uint8Array(0);c.again=true;clearInterval(c.pull);clearTimeout(c.timer);app.reopen()};
+ look()}
+function lose(){levels.reset();if(contact)contact.gap();if(stage==='check')result.lost=true;trace.push(null)}
+
+window.wiserTcp={
+ status(t){if(conn&&!conn.demo&&!conn.ready)say('info',t)},
+ open(){if(!conn||conn.demo)return;const c=conn;c.timer=setTimeout(()=>disconnect('Датчик не ответил. Выключите и включите его, затем подключитесь ещё раз.'),8000);
+  c.pull=setInterval(()=>{for(let s;conn===c&&(s=app.take());)take(s)},16)},
+ close(){if(conn&&!conn.demo)disconnect('Связь с датчиком прервалась. Подключитесь ещё раз.')},
+ fail(t){if(conn&&!conn.demo)disconnect(t)},
+ saved(ok){say('msg',ok?'Запись сохранена в телефон.':'Запись не сохранена.')}
+};
+function take(s){
+ const t=atob(s),old=conn.buf,b=new Uint8Array(old.length+t.length);b.set(old);for(let i=0,o=old.length;i<t.length;i++)b[o+i]=t.charCodeAt(i);conn.buf=b;
+ try{parse()}catch(e){disconnect('Не удалось разобрать ответ датчика: '+e.message);return}
+ if(conn&&conn.ready&&!conn.wait&&conn.t0&&performance.now()-conn.t0-conn.n/conn.rate*1000>LAG_MS)restart()}
+function parse(){
+ const b=conn.buf;let at=0;
+ while(conn&&at<b.length){
+  if(conn.version<2){const c=b[at];
+   if(c===5){at++;conn.version=2;send(5);continue}
+   if(c===1){if(b.length-at<2049)break;samples(b.subarray(at+1,at+2049));at+=2049;continue}
+   if(c===0){conn.version=1;ready()}
+   at++;continue}
+  if(b.length-at<4)break;
+  const v=new DataView(b.buffer,b.byteOffset+at),cmd=v.getUint16(0,true),len=v.getUint16(2,true);
+  if(cmd>32)throw new Error('неизвестный кадр '+cmd);
+  if(b.length-at<4+len)break;
+  frame(cmd,b.subarray(at+4,at+4+len));at+=4+len}
+ if(conn)conn.buf=b.slice(at)}
+function frame(cmd,p){
+ const v=new DataView(p.buffer,p.byteOffset,p.length);
+ if(cmd===1){if(p.length&&p.length%8===0)samples(p)}
+ else if(cmd===4&&p.length)conn.version=Math.max(2,p[0]);
+ else if(cmd===5&&p.length>=6){conn.serial=v.getUint32(0,true);if(v.getUint16(4,true)!==0){disconnect('Это не WiSER 3X. Нужен трёхосевой датчик.');return}ready()}
+ else if(cmd===7&&p.length>=2)conn.battery=v.getUint16(0,true)/1000;
+ else if(cmd===9&&p.length>=4){const c=v.getFloat32(0,true);if(c>0&&c<10&&c!==conn.cal){conn.cal=c;if(levels)levels.g=c/100}}}
+// First half of a block holds pairs Y,X; second half pairs R,Z.
+function samples(p){
+ conn.last=conn.seen=Date.now();if(!conn.ready||conn.wait)return;
+ const n=p.length/8,v=new DataView(p.buffer,p.byteOffset,p.length),c=[0,1,2,3].map(()=>new Int16Array(n));
+ for(let i=0;i<n;i++){c[1][i]=v.getInt16(i*4,true);c[0][i]=v.getInt16(i*4+2,true);c[3][i]=v.getInt16(p.length/2+i*4,true);c[2][i]=v.getInt16(p.length/2+i*4+2,true)}
+ heard(c)}
+function heard(c){const n=c[0].length;conn.n+=n;if(!conn.t0)conn.t0=performance.now()-n/conn.rate*1000;
+ keep(c);levels.push(c,level)}
+
+// ---------------- stages
+const recording=()=>({at:Date.now(),parts:[],len:0,rate:conn.rate,cal:conn.cal,demo:conn.demo});
+function keep(c){const r=stage==='quiet'||stage==='turn'?learned:stage==='watch'||stage==='check'?watched:null;if(!r)return;
+ r.parts.push(c);r.len+=c[0].length;r.end=Date.now();
+ while(r.len-r.parts[0][0].length>=KEEP_SEC*r.rate)r.len-=r.parts.shift()[0].length}
+function level(l){
+ if(stage==='quiet'){quiet.push(l);if(quiet.length*FRAME>=QUIET_SEC){stage='hand';beep(1200,.2,.2);draw()}}
+ else if(stage==='turn'){turning.push(l);if(turning.length*FRAME>=TURN_SEC){bg=background(quiet,turning);beep(1200,.2,.2);listen('watch')}}
+ else if(stage==='watch'||stage==='check'){
+  const was=seen&&seen.state;seen=contact.push(l);trace.push(seen.over);if(trace.length>600)trace.shift();voice(seen.state);
+  if(seen.state!==was&&(seen.state==='touch'||seen.state==='knock'&&was!=='touch'||seen.state==='repeat'))event(NAMES[seen.state])
+  if(stage==='check'){result.sec+=FRAME;if(seen.state==='touch')result.touch=true;if(seen.state==='repeat')result.repeat=true}}}
+const NAMES={touch:'касание',knock:'короткий звук',repeat:'короткие звуки повторяются'};
+function event(t){events.push({at:Date.now(),t});if(events.length>500)events.shift();const l=$('log');l.textContent='';
+ events.slice(-4).reverse().forEach(e=>{const d=new Date(e.at),li=document.createElement('li');li.textContent=[d.getHours(),d.getMinutes(),d.getSeconds()].map(p2).join(':')+' '+e.t;l.append(li)})}
+function learn(){quiet=[];turning=[];trace=[];bg=contact=seen=result=watched=null;learned=recording();stage='quiet';levels.reset();event('замер фона');draw()}
+function listen(next){contact=new Contact(bg);seen=null;stage=next;if(!watched)watched=recording();result=next==='check'?{sec:0}:null;event(next==='check'?'проверка после отвода':'контроль');draw()}
+function finish(){const r=result;r.turned=contact.turned*FRAME/r.sec;
+ r.kind=r.touch?'crit':r.repeat||r.lost||r.sec<CHECK_SEC||r.turned<.7?'warn':'good';stage='done';
+ event(r.kind==='good'?'проверка: чисто':r.kind==='crit'?'проверка: касание':'проверка не засчитана');beep(r.kind==='good'?1200:400,.5,.25);draw()}
+function next(){unlock();({off:learn,hand(){turning=[];stage='turn';levels.reset();draw()},watch(){listen('check')},check:finish,done(){listen('watch')}})[stage]()}
+
+// ---------------- screen
+function view(){
+ if(!conn||!conn.ready)return['', 'Нет датчика',note||'Подключите датчик или включите демо.'];
+ if(conn.wait)return['warn','Нет данных','Wi-Fi не успевает, догоняю. Не подавайте узел.'];
+ if(stage==='off')return['','Готов','Зазор заведомо есть, вал стоит, рядом никто не стучит. Нажмите кнопку.'];
+ if(stage==='quiet')return['','Тишина','Не трогайте насос. Осталось '+Math.ceil(QUIET_SEC-quiet.length*FRAME)+' с.'];
+ if(stage==='hand')return['','Крутите вал','Крутите рукой ровно, как при регулировке, и нажмите кнопку.'];
+ if(stage==='turn')return['','Запоминаю фон','Крутите ровно, не останавливайтесь. Осталось '+Math.ceil(TURN_SEC-turning.length*FRAME)+' с.'];
+ if(stage==='done'){const r=result;
+  if(r.kind==='crit')return['crit','ЗАДЕВАЕТ','Отведите колесо ещё и проверьте снова.'];
+  if(r.kind==='good')return['good','ЧИСТО','За '+Math.round(r.sec)+' с касаний не слышно.'+(bg.hearsTurning?'':' Вращение датчик не слышит, поэтому верно только если вал крутили.')];
+  return['warn','НЕ ЗАСЧИТАНО',r.repeat?'Повторялись короткие звуки. Если это не ключ, колесо слегка задевает.':r.lost?'Часть сигнала потеряна. Поднесите телефон ближе к датчику и повторите.':r.sec<CHECK_SEC?'Слишком коротко. Нужен полный оборот вала, не меньше '+CHECK_SEC+' с.':'Вал почти всё время стоял. Проверните его на полный оборот.']}
+ if(!seen)return['','Слушаю','Секунду…'];
+ const s=seen.state;
+ if(s==='touch')return['crit','КАСАНИЕ','Стоп. Колесо трётся о бронедиск.'];
+ if(s==='repeat')return['warn','ПОХОЖЕ','Короткие звуки повторяются. Если это не ключ, колесо задевает раз в оборот.'];
+ if(s==='knock')return['warn','Стук','Короткий звук, на трение не похоже.'];
+ if(s==='still')return['','Вал стоит','Крутите вал: без вращения касания не слышно.'];
+ return['good','Чисто',bg.uneven?'Фон был неровный. Если при его замере колесо уже задевало, сделайте фон заново.':bg.hearsTurning?'Трения не слышно.':'Трения не слышно. Вращение датчик не слышит, следите за валом сами.']}
+let shown='';
+function paint(){const[c,b,t]=view(),k=c+b+t;if(k!==shown){shown=k;const s=$('state');s.className=c;s.children[0].textContent=b;s.children[1].textContent=t}}
+function draw(){
+ const on=!!(conn&&conn.ready),labels={off:'Замерить фон',quiet:'Идёт замер',hand:'Кручу, запомнить фон',turn:'Идёт замер',watch:'Отвёл колесо, проверить',check:'Оборот сделан',done:'Продолжить контроль'};
+ $('conn').textContent=conn&&!conn.demo?'Отключить':'Подключить датчик';$('conn').disabled=!!(conn&&conn.demo);
+ $('demo').textContent=conn&&conn.demo?'Закончить демо':'Демо';$('demo').disabled=!!(conn&&!conn.demo);
+ $('go').textContent=labels[stage];$('go').disabled=!on||stage==='quiet'||stage==='turn';$('again').disabled=!on||stage==='off'||stage==='quiet';
+ $('mute').textContent=sound?'Звук включён':'Звук выключен';$('share').disabled=$('save').disabled=sharing||!learned||!learned.len;paint()}
+function about(){const c=conn;if(!c||!c.ready)return;if(c.demo){say('info','Демо: звуки придуманы. На 8-й секунде контроля будет стук, на 14-й касание.');return}
+ say('info','WiSER 3X № '+c.serial+(c.battery?', батарея '+num(c.battery,2)+' В':'')+', '+c.rate/1000+' кГц'+(c.late?', сигнал отставал: '+c.late+' раз':''))}
+function chart(){const cv=$('trace'),w=cv.clientWidth,h=cv.clientHeight,d=Math.min(2,window.devicePixelRatio||1);if(!w)return;
+ if(cv.width!==Math.round(w*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d)}
+ const x=cv.getContext('2d'),Y=v=>h*(1-(Math.max(-25,Math.min(35,v))+25)/60);x.setTransform(d,0,0,d,0,0);x.clearRect(0,0,w,h);
+ trace.forEach((v,i)=>{if(v==null)return;x.fillStyle=v>0?'#d0241c':'#14894a';const X=w*(600-trace.length+i)/600;x.fillRect(X,Y(v),w/600+.5,h-Y(v))});
+ x.strokeStyle='#d0241c';x.lineWidth=1.5;x.beginPath();x.moveTo(0,Y(0));x.lineTo(w,Y(0));x.stroke()}
+let painted=0;
+function tick(t){requestAnimationFrame(tick);if(t-painted<60)return;painted=t;paint();chart();about()}
+
+function turns(){const v=id=>parseFloat($(id).value.replace(',','.')),g=v('gap'),p=v('pitch');set('tc_gap',$('gap').value);set('tc_pitch',$('pitch').value);
+ if(!(g>0&&p>0)){say('turns','Введите оба числа.');return}
+ const n=g/p;say('turns','Гайку назад на '+num(n,2)+' оборота, это '+num(n*6,1)+' грани шестигранной гайки. Счёт от точки касания, люфт резьбы сначала выберите.')}
+
+// ---------------- recording for AnlViewer
+function anl(m,data){
+ const b=new ArrayBuffer(34+data.length*2),v=new DataView(b);
+ v.setUint8(0,102);v.setUint8(1,102);v.setUint16(2,4,true);v.setUint32(4,m.rate,true);v.setFloat32(8,m.cal,true);v.setFloat32(12,100,true);v.setUint16(16,1,true);
+ v.setFloat64(18,m.at/1000-60*new Date(m.at).getTimezoneOffset(),true); // local time stored as if it were UTC
+ v.setInt32(26,-1,true);v.setInt16(30,-1,true);v.setInt16(32,-100,true);
+ for(let i=0;i<data.length;i++)v.setInt16(34+i*2,data[i],true);
+ return new Uint8Array(b)}
+const CRC=(()=>{const t=new Uint32Array(256);for(let i=0;i<256;i++){let c=i;for(let k=0;k<8;k++)c=c&1?0xEDB88320^c>>>1:c>>>1;t[i]=c}return t})();
+const crc=u=>{let c=-1;for(let i=0;i<u.length;i++)c=CRC[(c^u[i])&255]^c>>>8;return(c^-1)>>>0};
+async function deflate(u){try{if(!window.CompressionStream)return null;return new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())}catch(e){return null}}
+class Zip{
+ constructor(){this.parts=[];this.dir=[];this.at=0}
+ async add(name,u,when){const nm=new TextEncoder().encode(name),z=await deflate(u),use=z&&z.length<u.length,body=use?z:u,d=new Date(when);
+  const h=new DataView(new ArrayBuffer(26));[[0,20],[2,0x800],[4,use?8:0],[6,d.getHours()<<11|d.getMinutes()<<5|d.getSeconds()>>1],[8,d.getFullYear()-1980<<9|d.getMonth()+1<<5|d.getDate()]].forEach(([o,x])=>h.setUint16(o,x,true));
+  h.setUint32(10,crc(u),true);h.setUint32(14,body.length,true);h.setUint32(18,u.length,true);h.setUint16(22,nm.length,true);
+  const c=new DataView(new ArrayBuffer(16));c.setUint32(12,this.at,true);
+  this.parts.push(new Uint8Array([80,75,3,4]),h.buffer,nm,new Blob([body]));this.dir.push(new Uint8Array([80,75,1,2,20,0]),h.buffer,new Uint8Array(c.buffer,2),nm);this.n=(this.n||0)+1;this.at+=30+nm.length+body.length}
+ end(){const dir=new Blob(this.dir),e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,this.n,true);e.setUint16(10,this.n,true);e.setUint32(12,dir.size,true);e.setUint32(16,this.at,true);return new Blob([...this.parts,dir,e.buffer],{type:'application/zip'})}
+}
+const stamp=t=>{const d=new Date(t);return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+' '+p2(d.getHours())+'-'+p2(d.getMinutes())+'-'+p2(d.getSeconds())};
+const joined=r=>{const d=new Int16Array(r.len*4);let o=0;for(const p of r.parts){for(let c=0;c<4;c++)d.set(p[c],c*r.len+o);o+=p[0].length}return d};
+async function archive(){const z=new Zip(),pre=learned.demo?'DEMO ':'',row=a=>a.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(';');
+ for(const[r,n]of[[learned,'fon'],[watched,'kontrol']])if(r&&r.len){const m={...r,at:r.end-r.len/r.rate*1000};await z.add(pre+n+' '+stamp(m.at)+'.anl',anl(m,joined(r)),m.at)}
+ const rows=[['Время','Событие'],...events.map(e=>[stamp(e.at),e.t])];
+ if(bg)rows.push([],['Полоса, Гц','Тишина, дБ','Вращение, дБ','95 %, дБ','Порог, дБ'],...BANDS.map((b,i)=>[b.join('-'),...[bg.quiet,bg.mid,bg.high,bg.limit].map(a=>num(a[i]))]));
+ await z.add('info.csv',new TextEncoder().encode('\ufeff'+rows.map(row).join('\r\n')),Date.now());
+ const name=$('name').value.trim().replace(/[\\/:*?"<>|\x00-\x1f]+/g,'_');
+ return new File([z.end()],pre.trim()+'Kasanie_'+(name?name+'_':'')+stamp(Date.now()).replace(' ','_')+'.zip',{type:'application/zip'})}
+async function deliver(how){if(sharing||!learned)return;sharing=true;draw();say('msg','Собираю запись…');
+ try{const f=await archive(),size=786432;
+  if(app){if(!app.fileBegin(f.name))throw new Error('нет места в памяти телефона');
+   for(let at=0;at<f.size;at+=size)if(!app.filePart(b64(new Uint8Array(await f.slice(at,at+size).arrayBuffer()))))throw new Error('нет места в памяти телефона');
+   say('msg','Запись готова: '+f.name);app.fileEnd(how)}
+  else{const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);say('msg','Запись готова: '+f.name)}
+ }catch(e){say('msg','Не удалось собрать запись: '+e.message)}
+ sharing=false;draw()}
+
+// ---------------- demo: made-up sounds
+function demoMode(){if(conn){conn.closing=true;disconnect('Демо закончено.');return}
+ unlock();conn={demo:true,version:3,cal:.046};begin()}
+function play(){let t=0;clearInterval(conn.play);conn.play=setInterval(()=>{if(!conn)return;conn.seen=Date.now();const n=2400,c=[0,1,2,3].map(()=>new Int16Array(n));
+ const w=stage==='watch'&&contact?contact.n*FRAME:-1,turn=stage!=='quiet'&&stage!=='off'&&stage!=='hand',rub=w>14&&w<19;
+ for(let i=0;i<n;i++){const s=t+i/24000,q=w+i/24000-8,hit=q>=0&&q<.4?4000*Math.exp(-40*q)*Math.sin(2*Math.PI*1700*q):0;
+  const a=6+(turn?25*(1+.4*Math.sin(2*Math.PI*.4*s)):0)+(rub?400*Math.abs(Math.sin(2*Math.PI*.2*s)):0);for(let k=0;k<3;k++)c[k][i]=(Math.random()*2-1)*a+hit}
+ t+=n/24000;heard(c)},100)}
+
+// ---------------- wiring
+$('conn').onclick=()=>{if(conn)conn.closing=true;connect()};$('demo').onclick=demoMode;$('go').onclick=next;$('again').onclick=()=>{unlock();learn()};
+$('mute').onclick=()=>{unlock();sound=!sound;set('tc_sound',sound);draw()};
+$('share').onclick=()=>deliver('share');$('save').onclick=()=>deliver('save');
+$('gap').value=get('tc_gap','');$('pitch').value=get('tc_pitch','');$('gap').oninput=$('pitch').oninput=turns;turns();
+$('name').value=get('tc_name','');$('name').oninput=()=>set('tc_name',$('name').value);
+if(!app)$('noApp').classList.remove('hidden');
+draw();requestAnimationFrame(tick);
+}
+</script>
+</body>
+</html>

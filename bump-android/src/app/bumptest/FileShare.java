@@ -18,8 +18,8 @@ public final class FileShare extends ContentProvider {
         return new File(context.getCacheDir(), "share");
     }
 
-    static Uri uri(File file) {
-        return new Uri.Builder().scheme("content").authority("app.bumptest.files").appendPath(file.getName()).build();
+    static Uri uri(Context context, File file) {
+        return new Uri.Builder().scheme("content").authority(context.getPackageName() + ".files").appendPath(file.getName()).build();
     }
 
     private File file(Uri uri) throws FileNotFoundException {

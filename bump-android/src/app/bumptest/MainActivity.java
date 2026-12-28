@@ -216,7 +216,7 @@ public final class MainActivity extends Activity implements Sensor.Listener {
     }
 
     private void share() {
-        Uri uri = FileShare.uri(archive);
+        Uri uri = FileShare.uri(this, archive);
         Intent send = new Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri)
                 .putExtra(Intent.EXTRA_SUBJECT, archive.getName()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         send.setClipData(ClipData.newRawUri(archive.getName(), uri));
