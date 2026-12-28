@@ -3,38 +3,43 @@ const {chromium}=require('playwright'),net=require('net'),fs=require('fs'),path=
 const {spawn,execFileSync}=require('child_process');
 (async()=>{
  const srv=spawn('node',[path.join(__dirname,'fake-sensor.js')],{env:{...process.env,PORT:'11961'}});let log='';srv.stdout.on('data',d=>log+=d);
- const br=await chromium.launch(),errors=[],shot=async n=>process.env.SHOT&&pg.screenshot({path:process.env.SHOT+'-'+n+'.png'});let pg;
+ const br=await chromium.launch(),errors=[],shot=async(n,o)=>process.env.SHOT&&pg.screenshot({path:process.env.SHOT+'-'+n+'.png',...o});let pg;
  const set=w=>new Promise((ok,no)=>{const c=net.connect(11962,'127.0.0.1',()=>c.write(w));c.on('data',()=>{}).on('close',ok).on('error',no)});
  try{
  const ctx=await br.newContext({viewport:{width:390,height:844},timezoneId:'Asia/Almaty'});pg=await ctx.newPage();pg.on('pageerror',e=>errors.push(e.message));
  await ctx.route(/^https?:/,r=>r.request().url().startsWith('http://app.test/')?r.fulfill({body:fs.readFileSync(path.join(__dirname,'../assets/index.html')),contentType:'text/html'}):r.abort());
- let s=null,done;const shared=new Promise(ok=>done=ok);
+ let s=null,done;const shared=new Promise(ok=>done=ok),tell=(f,a)=>pg.evaluate(([f,a])=>{wiserTcp[f](a)},[f,a]).catch(()=>{});
+ // Works like Sensor.java
  await ctx.exposeFunction('nativeMsg',m=>{
-  if(m.op==='open'){if(s)s.destroy();const c=s=net.connect(11961,'127.0.0.1');c.on('error',()=>{}).on('data',d=>c===s&&pg.evaluate(b=>{inbox.push(b)},d.toString('base64')).catch(()=>{}));pg.evaluate(()=>wiserTcp.open())}
-  else if(m.op==='end')done(m);else if(m.op==='send')s.write(Buffer.from(m.data,'base64'));else s.destroy()});
- await ctx.addInitScript(()=>{let parts=[],name='';window.inbox=[];window.BumpNative={take:()=>inbox.shift()||'',open:()=>nativeMsg({op:'open'}),send:data=>nativeMsg({op:'send',data}),close:()=>nativeMsg({op:'close'}),reopen:()=>{inbox=[];nativeMsg({op:'open'})},
+  if(m.op==='open'){const old=s,c=s=net.connect(11961,'127.0.0.1');if(old)old.destroy();let up=false;c.on('connect',()=>{up=true;if(c===s)tell('open')}).on('error',()=>{})
+   .on('data',d=>c===s&&pg.evaluate(b=>{inbox.push(b)},d.toString('base64')).catch(()=>{})).on('close',()=>{if(c===s){s=null;up?tell('close'):tell('fail','Датчик не отвечает. Подключитесь ещё раз.')}})}
+  else if(m.op==='end')done(m);else if(m.op==='send'){if(s)s.write(Buffer.from(m.data,'base64'))}else if(s){const c=s;s=null;c.end()}});
+ await ctx.addInitScript(()=>{let parts=[],name='';window.inbox=[];const open=()=>{inbox=[];nativeMsg({op:'open'})};window.BumpNative={take:()=>inbox.shift()||'',open,reopen:open,send:data=>nativeMsg({op:'send',data}),close:()=>nativeMsg({op:'close'}),
    fileBegin:n=>{name=n;parts=[];return true},filePart:b=>{parts.push(b);return true},fileEnd:how=>nativeMsg({op:'end',how,name,parts})}});
- const has=(id,re,t=15000)=>pg.waitForFunction(([i,r])=>new RegExp(r).test(document.getElementById(i).textContent),[id,re],{timeout:t}).catch(async e=>{throw new Error(id+' is not '+re+' but '+await pg.textContent('#'+id))});
- const state=(re,t)=>has('state',re,t),go=()=>pg.click('#go');
+ const has=(id,re,t=15000)=>pg.waitForFunction(([i,r])=>new RegExp(r).test(document.getElementById(i).textContent),[id,re],{timeout:t}).catch(async()=>{throw new Error(id+' is not '+re+' but '+await pg.textContent('#'+id))});
+ const zone=(c,t=8000)=>pg.waitForFunction(c=>document.getElementById('state').className===c,c,{timeout:t}).catch(async()=>{throw new Error('zone is not '+c+' but '+await pg.textContent('#state'))});
  await pg.goto('http://app.test/');assert(await pg.isDisabled('#go'));
- await pg.click('#conn');await has('info','123456.*24 кГц');await state('Готов');assert.match(log,/rx 05020100/);
- await go();await state('Тишина');await state('Крутите вал');await set('turn');await go();await state('Запоминаю фон');
- await state('Чисто',25000);await pg.waitForTimeout(1500);await shot('clean');
- await set('knock');await state('Стук');await state('Чисто');
- await set('rub');const t=Date.now();await state('КАСАНИЕ',2500);console.log('contact shown after',Date.now()-t,'ms');await pg.waitForTimeout(700);await shot('touch');
- // still rubbing: the check must fail; then clean; then with the shaft at rest it must not count
- await go();await pg.waitForTimeout(1500);await go();await state('ЗАДЕВАЕТ');await set('turn');await go();
- await go();await pg.waitForTimeout(11000);await go();await state('ЧИСТО');await shot('good');await go();
- await set('quiet');await state('Вал стоит');await go();await pg.waitForTimeout(10500);await go();await state('НЕ ЗАСЧИТАНО.*стоял');await go();
- // a late signal is dropped, not shown as the present one
- await set('turn');await state('Чисто');await set('stall');await state('Нет данных',1450);await has('info','отставал: 1 раз');await state('Чисто');
- await pg.fill('#gap','1');await pg.fill('#pitch','3');await has('turns','0,33 оборота, это 2,0 грани');
- await pg.fill('#name','427/1');await pg.click('#share');const got=await shared,dir=fs.mkdtempSync(path.join(os.tmpdir(),'touch-')),zip=path.join(dir,'a.zip');
- assert.match(got.name,/^Kasanie_427_1_.*\.zip$/);fs.writeFileSync(zip,Buffer.concat(got.parts.map(p=>Buffer.from(p,'base64'))));execFileSync('unzip',['-q',zip,'-d',dir]);
- const len=k=>{const f=fs.readdirSync(dir).find(f=>f.startsWith(k)),b=fs.readFileSync(path.join(dir,f));assert.equal(b.readUInt32LE(4),24000);return(b.length-34)/8/24000};
- assert(Math.abs(len('fon')-25)<2,'background '+len('fon'));assert(len('kontrol')>20&&len('kontrol')<=61,'control '+len('kontrol'));assert.match(fs.readFileSync(path.join(dir,'info.csv'),'utf8'),/касание[\s\S]*проверка: чисто[\s\S]*5000-10000/);
- // a lost sensor must never look like a clean result
- srv.kill();await state('Нет данных|Нет датчика',6000);
+ let t=Date.now();await pg.click('#conn');await has('go','Записать',4000);console.log('first spectrum after',Date.now()-t,'ms');await has('info','123456.*24 кГц');assert.match(log,/rx 05020100/);
+ await pg.waitForTimeout(4500);const level=parseFloat((await pg.textContent('#state b')).replace(',','.'));assert(level>3.4&&level<4.2,'level '+level); // sqrt(3²+2²) and noise
+ await pg.fill('#name','427/1');await pg.click('#go');await zone('good',1000);await has('list','427/1');await pg.waitForTimeout(3000);await zone('good',10);await shot('good');
+ await set('worse');t=Date.now();await zone('crit');console.log('growth of 4 times found after',Date.now()-t,'ms');await has('state','раза больше');await pg.waitForTimeout(2000);await shot('grown',{fullPage:true});
+ await set('calm');await zone('good',12000);
+ // the sensor catches up by itself after a stall: no restart
+ await set('stall');await zone('late',2500);await zone('good');assert.equal(log.match(/rx 05020100/g).length,1);
+ // a lag that stays: the reception starts anew
+ await set('slow');await has('log','приём заново',20000);await pg.waitForTimeout(3000);await zone('good');assert.doesNotMatch(await pg.textContent('#info'),/отстаёт/);assert.equal(log.match(/rx 05020100/g).length,2);
+ // the sensor is gone for 6 s and comes back; the last spectrum and "before" stay
+ await set('away');await has('state','Связь пропала',2000);assert.match(await pg.textContent('#state b'),/мм\/с/);await has('log','связь восстановлена',20000);await zone('good');
+ const [got]=await Promise.all([shared,pg.click('#share')]),dir=fs.mkdtempSync(path.join(os.tmpdir(),'vibro-')),zip=path.join(dir,'a.zip');
+ assert.match(got.name,/^Vibro_427_1_.*\.zip$/);fs.writeFileSync(zip,Buffer.concat(got.parts.map(p=>Buffer.from(p,'base64'))));execFileSync('unzip',['-q',zip,'-d',dir]);
+ const rec=fs.readFileSync(path.join(dir,fs.readdirSync(dir).find(f=>f.startsWith('zapis')))),sec=(rec.length-34)/8/24000;assert.equal(rec.readUInt32LE(4),24000);assert(sec>25&&sec<=61,'record '+sec);
+ assert.match(fs.readFileSync(path.join(dir,'info.csv'),'utf8'),/красная зона[\s\S]*Общий уровень[\s\S]*Ось Z/);assert.equal(fs.readFileSync(path.join(dir,'spektr.csv'),'utf8').split('\r\n').length,1367);
+ // limits and scale are kept, "before" is kept without the sensor and deleted by the second tap
+ await pg.click('summary');const red=pg.getByLabel('Красная: Огибающая');await red.fill('1,5');await red.blur();assert.equal(await pg.getByLabel('Жёлтая: Огибающая').inputValue(),'1,5');
+ await pg.getByLabel('Масштаб по вертикали: Спектр, мм/с СКЗ').fill('150');
+ await pg.click('#conn');await has('state','Нет датчика');await pg.reload();await has('list','427/1');assert.equal(await pg.getByLabel('Масштаб по вертикали: Спектр, мм/с СКЗ').inputValue(),'150');assert.equal(await red.inputValue(),'1,5');
+ await pg.selectOption('#list',{index:1});await pg.click('#remove');await has('list','427/1');await pg.click('#remove');assert.equal(await pg.textContent('#list'),'ни с чем');
+ await pg.click('#demo');await zone('good',9000);await zone('crit',20000);await pg.click('#demo');assert.equal(await pg.textContent('#list'),'ни с чем');
  assert.equal(await pg.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.deepEqual(errors,[]);console.log('OK');
  }finally{srv.kill();await br.close()}
 })().catch(e=>{console.error(e);process.exit(1)});

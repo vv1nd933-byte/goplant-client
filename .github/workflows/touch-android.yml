@@ -1,4 +1,4 @@
-name: Contact sensor APK on an emulator
+name: Vibration monitor APK on an emulator
 on:
   push:
     paths: ['touch-android/**', 'bump-android/src/**', .github/workflows/touch-android.yml]
@@ -14,7 +14,7 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-      - name: Install the APK and hear a contact from a fake sensor
+      - name: Install the APK and watch the vibration of a fake sensor grow
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34

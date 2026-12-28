@@ -8,7 +8,23 @@ using Kasanie;
 
 internal static class Program
 {
-    private static async Task<int> Main() { Addresses(); Speed(); Noises(); await Task.WhenAll(Flow(), SlowFlow(), ReturnFlow()); Console.WriteLine("OK"); return 0; }
+    private static async Task<int> Main(string[] a)
+    {
+        if (a.Length > 0) { Spectra(a[0], int.Parse(a[1])); return 0; }
+        Addresses(); Speed(); Noises(); await Task.WhenAll(Flow(), SlowFlow(), ReturnFlow()); Console.WriteLine("OK"); return 0;
+    }
+
+    // Для compare.js: файл int16, три оси подряд. Строка на результат: уровень, оси, огибающая, сравнение с первым результатом, линии.
+    private static void Spectra(string file, int rate)
+    {
+        var all = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(File.ReadAllBytes(file)).ToArray(); int n = all.Length / 3; var an = new Analyzer(rate, .00046); Reference first = null;
+        for (int i = 0; i < n; i += 256)
+            an.Push(Enumerable.Range(0, 3).Select(k => all.AsSpan(k * n + i, Math.Min(256, n - i)).ToArray()).ToArray(), s =>
+            {
+                first ??= new Reference(s); var row = new[] { s.VelocityRms }.Concat(s.Axes).Append(s.EnvelopePeak).Concat(first.Compare(s).SelectMany(r => new[] { r.Ratio, r.Line })).Concat(s.Velocity).Concat(s.EnvelopeLines);
+                Console.WriteLine(string.Join(" ", row.Select(v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture))));
+            });
+    }
 
     private static void Addresses()
     {

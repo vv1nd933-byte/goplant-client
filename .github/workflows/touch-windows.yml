@@ -1,7 +1,7 @@
 name: Vibration monitor on Windows
 on:
   push:
-    paths: ['touch-windows/**', .github/workflows/touch-windows.yml]
+    paths: ['touch-windows/**', touch-android/assets/index.html, .github/workflows/touch-windows.yml]
 permissions:
   contents: read
 jobs:
@@ -14,6 +14,7 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - run: dotnet build touch-windows/tests -c Release -o check
+      - run: node touch-windows/tests/compare.js check/Check.dll
       - run: dotnet check/Check.dll
       - run: dotnet publish touch-windows/src/App/App.csproj -c Release -o publish
       - name: Start the program itself
