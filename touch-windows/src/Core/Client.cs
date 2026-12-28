@@ -48,7 +48,7 @@ namespace Kasanie
                 try { await _tcp.ConnectAsync(host, port, cts.Token).ConfigureAwait(false); }
                 catch (OperationCanceledException) { throw new TimeoutException($"{host}:{port} не отвечает."); }
             }
-            Write("подтверждать каждый пакет: " + SteadyWifi.QuickAck(_tcp.Client));
+            Write("подтверждать каждый пакет: " + Wifi.QuickAck(_tcp.Client));
             _stream = _tcp.GetStream();
             Write("TCP открыт, ждём датчик");
             _ = Task.Factory.StartNew(ReadLoop, TaskCreationOptions.LongRunning);

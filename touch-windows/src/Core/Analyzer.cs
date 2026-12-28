@@ -4,13 +4,14 @@ using System.Linq;
 
 namespace Kasanie
 {
-    /// <summary>Спектры и огибающая за последние 4 с. Массивы после создания не меняются.</summary>
+    /// <summary>Спектры и огибающая за последние 4 с, сразу после начала за меньшее время. Массивы после создания не меняются.</summary>
     public sealed class Spectra
     {
         public double[] Velocity;       // мм/с, СКЗ линии, все три оси вместе
         public double[] Envelope;       // g, последние 2 с, одна точка на миллисекунду
         public double[] EnvelopeLines;  // g, СКЗ линии
-        public double VelocityRms;      // мм/с, MinHz..MaxHz
+        public double VelocityRms;      // мм/с, MinHz..MaxHz, все три оси вместе
+        public double[] Axes;           // мм/с, то же по осям X, Y, Z
         public double EnvelopePeak;     // g, 95 % огибающей ниже этого уровня: одиночный стук его не поднимает
     }
 
@@ -28,7 +29,7 @@ namespace Kasanie
         private double[][] _z, _raw;
         private double[] _first;
         private int _filled, _count, _step, _skip; private double _sum;
-        private readonly List<double[]> _powers = new List<double[]>();
+        private readonly List<double[]> _powers = new List<double[]>(), _axes = new List<double[]>();
         private readonly List<double> _points = new List<double>();
         public double G;
 
@@ -40,14 +41,14 @@ namespace Kasanie
         {
             _rate = rate; G = g; _n = 32768 * (rate / 24000); _perPoint = rate / EnvelopeRate; _perStep = (int)(rate * StepSec);
             _window = Hann(_n); _envelopeWindow = Hann(EnvelopePart);
-            var h = Levels.Section(true, BandLow, rate); var l = Levels.Section(false, BandHigh, rate); _sos = new[] { h, h, l, l };
+            var h = Calc.Section(true, BandLow, rate); var l = Calc.Section(false, BandHigh, rate); _sos = new[] { h, h, l, l };
             Reset();
         }
 
         public void Reset()
         {
             _z = new[] { new double[8], new double[8], new double[8] }; _raw = new[] { new double[_n], new double[_n], new double[_n] };
-            _first = null; _filled = _count = _step = 0; _sum = 0; _powers.Clear(); _points.Clear(); _skip = EnvelopeRate / 5;   // фильтры успокаиваются
+            _first = null; _filled = _count = _step = 0; _sum = 0; _powers.Clear(); _axes.Clear(); _points.Clear(); _skip = EnvelopeRate / 5;   // фильтры успокаиваются
         }
 
         private static double[] Hann(int n) => Enumerable.Range(0, n).Select(i => .5 - .5 * Math.Cos(2 * Math.PI * i / n)).ToArray();
@@ -70,7 +71,7 @@ namespace Kasanie
                 }
                 if (++_filled == _n)
                 {
-                    _powers.Add(Power()); if (_powers.Count > Segments) _powers.RemoveAt(0);
+                    _powers.Add(Power(out var axes)); _axes.Add(axes); if (_powers.Count > Segments) { _powers.RemoveAt(0); _axes.RemoveAt(0); }
                     foreach (var r in _raw) Array.Copy(r, _n / 2, r, 0, _n / 2);
                     _filled = _n / 2;
                 }
@@ -79,23 +80,24 @@ namespace Kasanie
                     if (_skip > 0) _skip--; else { _points.Add(Math.Sqrt(_sum / _perPoint) * G); if (_points.Count > EnvelopeSpan) _points.RemoveAt(0); }
                     _count = 0; _sum = 0;
                 }
-                if (++_step >= _perStep && _powers.Count == Segments && _points.Count == EnvelopeSpan) { _step = 0; ready(Result()); }
+                if (++_step >= _perStep && _powers.Count > 0 && _points.Count >= EnvelopePart) { _step = 0; ready(Result()); }
             }
         }
 
         // Квадрат СКЗ скорости в каждой линии, (мм/с)².
-        private double[] Power()
+        private double[] Power(out double[] axes)
         {
-            int lines = (int)(MaxHz / LineHz) + 1; var p = new double[lines]; double scale = 2 / Math.Pow(_window.Sum(), 2);
-            foreach (var r in _raw)
+            int lines = (int)(MaxHz / LineHz) + 1; var p = new double[lines]; double scale = 2 / Math.Pow(_window.Sum(), 2); axes = new double[3];
+            for (int k = 0; k < 3; k++)
             {
+                var r = _raw[k];
                 double mean = r.Average(); var re = new double[_n]; var im = new double[_n];
                 for (int i = 0; i < _n; i++) re[i] = (r[i] - mean) * _window[i];
                 Fft(re, im);
                 for (int i = (int)Math.Ceiling(MinHz / LineHz); i < lines; i++)
                 {
                     double toSpeed = G * MmPerG / (2 * Math.PI * i * LineHz);
-                    p[i] += (re[i] * re[i] + im[i] * im[i]) * scale * toSpeed * toSpeed;
+                    double v = (re[i] * re[i] + im[i] * im[i]) * scale * toSpeed * toSpeed; p[i] += v; axes[k] += v;
                 }
             }
             return p;
@@ -104,17 +106,18 @@ namespace Kasanie
         private Spectra Result()
         {
             // Медиана по пяти отрезкам: стук попадает не больше чем в два из них.
-            var v = new double[_powers[0].Length]; double all = 0; var five = new double[Segments];
+            int n = _powers.Count; var v = new double[_powers[0].Length]; var five = new double[n];
             for (int i = 0; i < v.Length; i++)
             {
-                for (int s = 0; s < Segments; s++) { five[s] = _powers[s][i]; all += five[s] / Segments; }
-                Array.Sort(five); v[i] = Math.Sqrt(five[Segments / 2]);
+                for (int s = 0; s < n; s++) five[s] = _powers[s][i];
+                Array.Sort(five); v[i] = Math.Sqrt(five[n / 2]);
             }
-            var points = _points.ToArray(); var sorted = Detector.Sorted(points); double top = Detector.Part(sorted, .5) * Clip;
+            var axes = Enumerable.Range(0, 3).Select(k => _axes.Average(a => a[k]) / 1.5).ToArray();       // 1,5: шумовая ширина окна Ханна
+            var points = _points.ToArray(); var sorted = Calc.Sorted(points); double top = Calc.Part(sorted, .5) * Clip;
             int lines = (int)(EnvelopeMaxHz / EnvelopeLineHz) + 1, from = (int)Math.Ceiling(EnvelopeMinHz / EnvelopeLineHz);
             var e = new double[lines]; double scale = 2 / Math.Pow(_envelopeWindow.Sum(), 2);
             // Отрезки по секунде дополнены нулями вдвое. Одиночный стук попадает в два-три из семи, и медиана его убирает.
-            var parts = Enumerable.Range(0, 2 * EnvelopeSpan / EnvelopePart - 1).Select(s =>
+            var parts = Enumerable.Range(0, 2 * points.Length / EnvelopePart - 1).Select(s =>
             {
                 var part = points.Skip(s * EnvelopePart / 2).Take(EnvelopePart).Select(x => Math.Min(x, top)).ToArray(); double mean = part.Average();
                 var re = new double[EnvelopeFft]; var im = new double[EnvelopeFft];
@@ -122,11 +125,11 @@ namespace Kasanie
                 Fft(re, im);
                 return re.Zip(im, (a, b) => (a * a + b * b) * scale).ToArray();
             }).ToArray();
-            for (int i = from; i < lines; i++) e[i] = Detector.Part(Detector.Sorted(parts.Select(p => p[i])), .5);
+            for (int i = from; i < lines; i++) e[i] = Calc.Part(Calc.Sorted(parts.Select(p => p[i])), .5);
             return new Spectra
             {
-                Velocity = v, VelocityRms = Math.Sqrt(all / 1.5),     // 1,5: шумовая ширина окна Ханна
-                Envelope = points.Skip(EnvelopeSpan - 2 * EnvelopeRate).ToArray(), EnvelopeLines = e.Select(Math.Sqrt).ToArray(), EnvelopePeak = Detector.Part(sorted, .95)
+                Velocity = v, VelocityRms = Math.Sqrt(axes.Sum()), Axes = axes.Select(Math.Sqrt).ToArray(),
+                Envelope = points.Skip(points.Length - 2 * EnvelopeRate).ToArray(), EnvelopeLines = e.Select(Math.Sqrt).ToArray(), EnvelopePeak = Calc.Part(sorted, .95)
             };
         }
 
@@ -156,27 +159,23 @@ namespace Kasanie
 
     public enum Zone { None, Yellow, Red }
 
-    /// <summary>Зафиксированный исходный сигнал. Пороги зон это он, умноженный на коэффициент.</summary>
+    /// <summary>С чем сравнивать: записанное «до». Пороги зон это оно, умноженное на коэффициент.</summary>
     public sealed class Reference
     {
-        public const int Count = 3;
-        public static readonly string[] Names = { "Спектр, мм/с", "Огибающая", "Спектр огибающей" };
+        public const int Count = 4;
+        public static readonly string[] Names = { "Спектр, мм/с", "Огибающая", "Спектр огибающей", "Общий уровень, мм/с" };
         private const int Wide = 3;            // линий в каждую сторону: обороты немного плывут
         private const double Floor = .1;       // линии тише этой доли самой высокой не сравниваются: их кратность ничего не значит
 
-        public readonly double[] Velocity, EnvelopeLines; public readonly double EnvelopePeak, VelocityRms;
+        private const double Swing = .01;      // огибающая, которая меняется меньше чем на эту долю, это просто шум
 
-        public Reference(IReadOnlyList<Spectra> list)
-        {
-            Velocity = Hold(list.Select(s => s.Velocity)); EnvelopeLines = Hold(list.Select(s => s.EnvelopeLines));
-            EnvelopePeak = list.Max(s => s.EnvelopePeak); VelocityRms = list.Average(s => s.VelocityRms);
-        }
+        public readonly Spectra Was; public readonly double[] Velocity, EnvelopeLines;       // линии с запасом на обороты
 
-        private static double[] Hold(IEnumerable<double[]> all)
+        public Reference(Spectra was) { Was = was; Velocity = Wider(was.Velocity, 0); EnvelopeLines = Wider(was.EnvelopeLines, was.EnvelopePeak * Swing); }
+
+        private static double[] Wider(double[] max, double least)
         {
-            double[] max = null;
-            foreach (var a in all) { max ??= new double[a.Length]; for (int i = 0; i < a.Length; i++) max[i] = Math.Max(max[i], a[i]); }
-            double floor = max.Max() * Floor; var wide = new double[max.Length];
+            double floor = Math.Max(max.Max() * Floor, least); var wide = new double[max.Length];
             for (int i = 0; i < max.Length; i++)
             {
                 double m = floor; for (int j = Math.Max(0, i - Wide); j <= Math.Min(max.Length - 1, i + Wide); j++) m = Math.Max(m, max[j]);
@@ -185,8 +184,8 @@ namespace Kasanie
             return wide;
         }
 
-        /// <summary>Во сколько раз сигнал сейчас больше исходного и на какой линии (-1, если это не спектр).</summary>
-        public (double Ratio, int Line)[] Compare(Spectra s) => new[] { Lines(s.Velocity, Velocity), (s.EnvelopePeak / Math.Max(EnvelopePeak, 1e-9), -1), Lines(s.EnvelopeLines, EnvelopeLines) };
+        /// <summary>Во сколько раз сигнал сейчас больше записанного и на какой линии (-1, если это не спектр).</summary>
+        public (double Ratio, int Line)[] Compare(Spectra s) => new[] { Lines(s.Velocity, Velocity), (s.EnvelopePeak / Math.Max(Was.EnvelopePeak, 1e-9), -1), Lines(s.EnvelopeLines, EnvelopeLines), (s.VelocityRms / Math.Max(Was.VelocityRms, 1e-9), -1) };
 
         private static (double, int) Lines(double[] now, double[] was)
         {

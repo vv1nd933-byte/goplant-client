@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 namespace Kasanie
 {
-    /// <summary>График с ползунком масштаба по вертикали. Кроме сигнала рисует исходный уровень и границы зон.</summary>
+    /// <summary>График с ползунком масштаба по вертикали. Кроме сигнала рисует записанное «до» и границы зон.</summary>
     internal sealed class Chart : TableLayoutPanel
     {
         private const int Steps = 200;
@@ -25,7 +25,10 @@ namespace Kasanie
         }
         private new double Top => _low * Math.Pow(_high / _low, _scale.Value / (double)Steps);
 
-        /// <param name="ranges">Правый край оси, Гц; пусто: по оси время, 2 с.</param>
+        /// <summary>Длина оси времени, с.</summary>
+        public double Span { set => _plot.Right = value; }
+
+        /// <param name="ranges">Правый край оси, Гц; пусто: по оси время.</param>
         public Chart(string title, string unit, double low, double high, params int[] ranges)
         {
             _low = low; _high = high; Dock = DockStyle.Fill; ColumnCount = 2; RowCount = 2; Margin = new Padding(3);
@@ -61,16 +64,17 @@ namespace Kasanie
         }
 
         /// <param name="step">Шаг точек по оси: Гц или секунды.</param>
-        /// <param name="was">Исходный уровень: линия спектра, одно число или null.</param>
-        public void Show(double[] now, double step, double[] was, double yellow, double red, double turnHz)
+        /// <param name="was">Записанное «до»: линия спектра, одно число или null.</param>
+        /// <param name="limit">То, что умножается на коэффициенты зон; в том же виде.</param>
+        public void Show(double[] now, double step, double[] was, double[] limit, double yellow, double red, double turnHz)
         {
-            _plot.Now = now; _plot.Step = step; _plot.Was = was; _plot.Yellow = yellow; _plot.Red = red; _plot.TurnHz = turnHz;
+            _plot.Now = now; _plot.Step = step; _plot.Was = was; _plot.Limit = limit; _plot.Yellow = yellow; _plot.Red = red; _plot.TurnHz = turnHz;
             if (_auto.Checked) Fit(); _plot.Invalidate();
         }
 
         private sealed class Plot : Panel
         {
-            public string Unit; public bool Hz; public new double Top, Right; public double[] Now, Was; public double Step, Yellow, Red, TurnHz;
+            public string Unit; public bool Hz; public new double Top, Right; public double[] Now, Was, Limit; public double Step, Yellow, Red, TurnHz;
             private int _mouse = -1;
 
             public Plot()
@@ -80,8 +84,8 @@ namespace Kasanie
             }
 
             private int Count => Math.Min(Now.Length, (int)(Right / Step) + 1);
-            private double Level(int i) => Was.Length == 1 ? Was[0] : Was[i];
-            public double Highest() => Math.Max(Now.Take(Count).Max(), Was == null ? 0 : (Was.Length == 1 ? Was[0] : Was.Take(Count).Max()) * (Yellow > 0 ? Math.Min(Yellow, 3) : 1));
+            private static double At(double[] a, int i) => a.Length == 1 ? a[0] : i < a.Length ? a[i] : 0;
+            public double Highest() => Math.Max(Now.Take(Count).Max(), Was == null ? 0 : (Limit.Length == 1 ? Limit[0] : Limit.Take(Count).Max()) * Math.Min(Yellow, 3));
             private static string N(double v) => v.ToString(v == 0 || v >= 10 ? "0" : v >= 1 ? "0.0" : v >= .1 ? "0.00" : v >= .01 ? "0.000" : "0.0000", CultureInfo.GetCultureInfo("ru-RU"));
 
             protected override void OnPaint(PaintEventArgs e)
@@ -115,9 +119,9 @@ namespace Kasanie
                 }
                 if (Was != null)
                 {
-                    if (Red > 0) Curve(i => Level(i) * Red, Color.FromArgb(208, 36, 28), 1.5f);
-                    if (Yellow > 0) Curve(i => Level(i) * Yellow, Color.FromArgb(230, 170, 0), 1.5f);
-                    Curve(Level, Color.FromArgb(130, 135, 150), 1.5f);
+                    if (Red > 0) Curve(i => At(Limit, i) * Red, Color.FromArgb(208, 36, 28), 1.5f);
+                    if (Yellow > 0) Curve(i => At(Limit, i) * Yellow, Color.FromArgb(230, 170, 0), 1.5f);
+                    Curve(i => At(Was, i), Color.FromArgb(130, 135, 150), 1.8f);
                 }
                 Curve(i => Now[i], Color.FromArgb(18, 64, 224), 1.3f);
                 if (_mouse < area.Left || _mouse > area.Right) return;
@@ -125,7 +129,7 @@ namespace Kasanie
                 // На широкой оси в одну точку экрана попадает много линий: показать самую высокую рядом.
                 int reach = (int)(4 / area.Width * Right / Step); at = Enumerable.Range(Math.Max(0, at - reach), Math.Min(n - 1, at + reach) - Math.Max(0, at - reach) + 1).OrderByDescending(i => Now[i]).First();
                 using var cursor = new Pen(Color.FromArgb(90, 95, 110)); g.DrawLine(cursor, X(at * Step), area.Top, X(at * Step), area.Bottom);
-                g.DrawString((at * Step).ToString(Hz ? "0.0" : "0.000", CultureInfo.GetCultureInfo("ru-RU")) + (Hz ? " Гц: " : " с: ") + N(Now[at]) + " " + Unit + (Was == null ? "" : $", исходный {N(Level(at))}"), small, Brushes.Black, area.Right - 3, area.Top, far);
+                g.DrawString((at * Step).ToString(Hz ? "0.0" : "0.000", CultureInfo.GetCultureInfo("ru-RU")) + (Hz ? " Гц: " : " с: ") + N(Now[at]) + " " + Unit + (Was == null ? "" : $", до {N(At(Was, at))}"), small, Brushes.Black, area.Right - 3, area.Top, far);
             }
         }
     }

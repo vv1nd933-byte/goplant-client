@@ -11,22 +11,22 @@ namespace Kasanie
     /// <summary>Поддельный WiSER 3X для «Демо» и проверок: звуки придуманы.</summary>
     public sealed class Emulator : IDisposable
     {
-        public enum Sound { Quiet, Turn, Rub, Run, RunRub, RunLoud }
-        private readonly TcpListener _listener = new TcpListener(IPAddress.Loopback, 0);
+        public enum Sound { Run, Worse }
+        private readonly TcpListener _listener;
         private volatile bool _stop;
         private long _knock = -1, _stallTill;
-        public volatile Sound Now = Sound.Quiet;
+        public volatile Sound Now = Sound.Run;
         /// <summary>Меньше 1: связь не успевает за датчиком и сигнал всё больше отстаёт. Больше 1: накопленное догоняет.</summary>
         public double Speed = 20;
         /// <summary>Датчик сам закрывает соединение.</summary>
         public void Drop() => _drop = true;
         private volatile bool _drop;
-        /// <summary>Обороты работающего насоса (Run, RunRub).</summary>
+        /// <summary>Обороты насоса.</summary>
         public double Rpm = 450;
         public byte[] LastStart;
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
 
-        public Emulator() { _listener.Start(); _ = Task.Factory.StartNew(Accept, TaskCreationOptions.LongRunning); }
+        public Emulator(int port = 0) { _listener = new TcpListener(IPAddress.Loopback, port); _listener.Start(); _ = Task.Factory.StartNew(Accept, TaskCreationOptions.LongRunning); }
         public void Knock() => Interlocked.Exchange(ref _knock, Stopwatch.GetTimestamp());
         /// <summary>Связь замирает, потом накопленное догоняет со скоростью Speed.</summary>
         public void Stall(double sec) => Interlocked.Exchange(ref _stallTill, Stopwatch.GetTimestamp() + (long)(sec * Stopwatch.Frequency));
@@ -75,14 +75,14 @@ namespace Kasanie
                 if (!on || now < Interlocked.Read(ref _stallTill) || n > due) { Thread.Sleep(2); continue; }
                 const int N = 256; var p = new byte[N * 8];
                 void Put(int i, double v) => BinaryPrimitives.WriteInt16LittleEndian(p.AsSpan(i * 2), (short)Math.Round(v));
-                var sound = Now; double a = sound == Sound.Run || sound == Sound.RunRub ? 400 : sound == Sound.RunLoud ? 570 : 6 + (sound == Sound.Quiet ? 0 : 20) + (sound == Sound.Rub ? 300 : 0);
+                var sound = Now; double a = sound == Sound.Run ? 400 : 700, grown = sound == Sound.Run ? 1 : 2.5;
                 long knock = Interlocked.Read(ref _knock); double shift = (start - knock) / (double)Stopwatch.Frequency;
                 for (int i = 0; i < N; i++, n++)
                 {
                     double q = shift + n / (double)rate, h = knock >= 0 && q >= 0 && q < 1 ? 5000 * Math.Exp(-q / .03) * Math.Sin(2 * Math.PI * 1800 * q) : 0;
-                    // Работающий насос: оборотная 3 мм/с и лопаточная (5 лопаток) 2 мм/с.
-                    double turn = 2 * Math.PI * Rpm / 60 * n / rate, hum = sound < Sound.Run ? 0 : (Math.Sin(turn) + 10 / 3d * Math.Sin(5 * turn)) * Rpm * .0985;
-                    double loud = sound == Sound.RunRub && n / (double)rate * Rpm / 60 % 1 < .2 ? 1.6 : 1; double R() => (rnd.NextDouble() * 2 - 1) * a * loud;
+                    // Насос: оборотная 3 мм/с и лопаточная (5 лопаток) 2 мм/с.
+                    double turn = 2 * Math.PI * Rpm / 60 * n / rate, hum = (grown * Math.Sin(turn) + 10 / 3d * Math.Sin(5 * turn)) * Rpm * .0985;
+                    double R() => (rnd.NextDouble() * 2 - 1) * a;
                     Put(2 * i, R() + h * .5 + hum); Put(2 * i + 1, R() + h * .4); Put(2 * N + 2 * i, n % 1000); Put(2 * N + 2 * i + 1, 2000 + R() + h);
                 }
                 s.Write(Pack(Cmd.Data, p));

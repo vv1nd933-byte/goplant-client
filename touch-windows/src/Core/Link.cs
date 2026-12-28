@@ -8,18 +8,19 @@ namespace Kasanie
     /// <summary>
     /// Непрерывный сигнал с датчика. Wi-Fi датчика замирает на секунды, сигнал копится в датчике и потом приходит вдвое быстрее, без потерь.
     /// Такое отставание проходит само. Если оно не уменьшается, а сигнал нужен свежий, приём начинается заново: очередь датчик при этом
-    /// выбрасывает. Если связь пропала, она восстанавливается сама.
+    /// выбрасывает. Если связь пропала, она восстанавливается сама, пока её не закроют.
     /// События приходят из фоновых потоков.
     /// </summary>
     public sealed class Link : IDisposable
     {
-        private const int LagMs = 800, CalmLagMs = 10000, SilentMs = 6000, DrainMs = 15000, FlowMs = 3000, Tries = 6;
+        private const int LagMs = 3000, SilentMs = 8000, DrainMs = 15000, FlowMs = 3000, SignalMs = 10000;
         private const double WholeSec = 7;      // с сигнала подряд, раньше которых приём не прерывается: иначе не хватит на спектр
         private readonly object _lock = new object();
         private readonly string _host; private readonly int _port;
         private WiserClient _client;
         private Timer _watch;
-        private SteadyWifi _wifi;
+        private readonly Wifi _wifi;           // null, если датчик ненастоящий
+        private DateTime _joined; private long _signalAt;
         private long _started, _samples, _last, _drained;      // мс по часам Clock, отсчёты
         private double _base;                                  // мс, отставание без очереди: часы датчика и компьютера немного расходятся
         private long _flowAt, _flowLag;                        // с какого времени данные идут без перерывов и какое было отставание
@@ -33,8 +34,12 @@ namespace Kasanie
         /// <summary>Связь восстанавливается, данных нет.</summary>
         public bool Waiting => _waiting;
         public bool Silent => !_waiting && Clock - Interlocked.Read(ref _last) > 700;
-        /// <summary>Сейчас важна свежесть: идёт контроль или проверка.</summary>
-        public volatile bool Urgent;
+        /// <summary>Чем занята, пока нет соединения.</summary>
+        public string Doing { get; private set; } = "";
+        /// <summary>Сигнал Wi-Fi в процентах, если известен.</summary>
+        public int? Signal { get; private set; }
+        /// <summary>Сколько раз за минуту Windows искала сети.</summary>
+        public int Scans => _wifi?.Scans ?? 0;
         /// <summary>На сколько секунд сигнал отстаёт.</summary>
         public double LagSec { get { lock (_lock) return _started == 0 ? 0 : Math.Max(0, Lag / 1000d); } }
         /// <summary>Какая часть сигнала доходит вовремя, за последнюю секунду.</summary>
@@ -47,13 +52,16 @@ namespace Kasanie
         public event Action<string> Lost;
         public event Action<string> Log;
 
-        public Link(string host, int port) { _host = host; _port = port; }
+        public Link(string host, int port)
+        {
+            _host = host; _port = port; if (!System.Net.IPAddress.IsLoopback(System.Net.IPAddress.Parse(host))) _wifi = new Wifi(s => Log?.Invoke(s));
+        }
 
         private long Lag => Clock - _started - _samples * 1000 / Rate - (long)_base;
 
         public async Task Open()
         {
-            _wifi = new SteadyWifi(); Log?.Invoke("потоковый режим Wi-Fi: " + _wifi.Begin());
+            _wifi?.Open(); await Reach(20).ConfigureAwait(false);
             var c = await Dial().ConfigureAwait(false);
             // 24 кГц вдвое уменьшает поток: на 48 Wi-Fi часто не успевает.
             Rate = c.Version >= 3 ? 24000 : 48000;
@@ -67,8 +75,18 @@ namespace Kasanie
             _watch = new Timer(_ => Watch(), null, 100, 100);
         }
 
+        // Компьютер должен быть в сети датчика и получить в ней адрес.
+        private async Task Reach(double sec)
+        {
+            if (_wifi == null || Network.Local(_host) != null) return;
+            Doing = "Подключаю компьютер к Wi-Fi датчика…"; await _wifi.Join().ConfigureAwait(false); _joined = DateTime.UtcNow;
+            if (_closed) return;
+            Doing = "Жду адрес от Wi-Fi датчика, до 20 секунд…"; await Network.Wait(_host, sec).ConfigureAwait(false);
+        }
+
         private async Task<WiserClient> Dial()
         {
+            Doing = "Ищу датчик…";
             var c = new WiserClient();
             c.Log += s => Log?.Invoke(s);
             c.Data += d => Receive(c, d);
@@ -80,7 +98,7 @@ namespace Kasanie
             }
             catch { c.Dispose(); throw; }
             lock (_lock) { if (_closed) { c.Dispose(); throw new OperationCanceledException(); } _client = c; }
-            return c;
+            _wifi?.Steady(); return c;
         }
 
         private void Begin()
@@ -117,7 +135,7 @@ namespace Kasanie
             {
                 long now = Clock; lag = _started == 0 ? 0 : Lag;
                 // Пока данные не идут, ждём: очередь может дойти сама, или сработает SilentMs.
-                if (now - _last < 200 && now - _flowAt > FlowMs) { stuck = lag > (Urgent ? LagMs : CalmLagMs) && lag > _flowLag - 300 && _samples > WholeSec * Rate; _flowAt = now; _flowLag = lag; }
+                if (now - _last < 200 && now - _flowAt > FlowMs) { stuck = lag > LagMs && lag > _flowLag - 300 && _samples > WholeSec * Rate; _flowAt = now; _flowLag = lag; }
             }
             if (stuck) _ = Catch(lag);
         }
@@ -127,6 +145,7 @@ namespace Kasanie
             long now = Clock; if (now - _logAt < 1000) return;
             double sec = (now - _logAt) / 1000d; long got, gap, work, lag;
             lock (_lock) { got = _logSamples; gap = _logGap; _logSamples = _logGap = 0; lag = _started == 0 ? 0 : Lag; }
+            if (_wifi != null && now - _signalAt >= SignalMs) { _signalAt = now; Signal = _wifi.Now()?.Signal; Log?.Invoke($"сигнал Wi-Fi {Signal} %"); }
             work = Interlocked.Exchange(ref _logWork, 0); _logAt = now; Share = got / sec / Rate;
             Log?.Invoke($"дошло {100 * Share:0} %, отставание {lag} мс, перерыв до {gap} мс, обработка {work} мс");
         }
@@ -149,26 +168,29 @@ namespace Kasanie
             finally { Interlocked.Exchange(ref _restarting, 0); }
         }
 
-        // Связь пропала: несколько попыток с паузами. Датчик не сразу замечает, что прежнее соединение закрыто.
+        // Связь пропала: пробовать, пока не получится. Датчик не сразу замечает, что прежнее соединение закрыто.
         private async void Repair(string why)
         {
             lock (_lock) { if (_closed || _waiting) return; _waiting = true; }
             Log?.Invoke("связь пропала, " + why); Late++; Gap?.Invoke();
-            string last = why;
-            for (int i = 0; i < Tries && !_closed; i++)
+            for (int i = 0; !_closed; i++)
                 try
                 {
-                    _client.Dispose(); await Task.Delay(500 + 500 * i).ConfigureAwait(false); if (_closed) return;
+                    _client.Dispose(); Doing = "Ищу датчик…"; await Task.Delay(Math.Min(500 + 500 * i, 3000)).ConfigureAwait(false); if (_closed) return;
+                    // Только что вернулись к датчику, а компьютер снова в другой сети: её выбрал человек, спорить не надо.
+                    var other = _wifi?.Now();
+                    if (other != null && !Wifi.IsSensor(other.Value.Ssid) && (DateTime.UtcNow - _joined).TotalSeconds < 60 && _joined != default && i == 0)
+                    { Fail("Компьютер перешёл в другую сеть Wi-Fi. Чтобы вернуться, нажмите «Подключить датчик».", true); return; }
+                    await Reach(10).ConfigureAwait(false); if (_closed) return;
                     await Dial().ConfigureAwait(false); Begin(); return;
                 }
-                catch (Exception ex) { last = ex.Message; Log?.Invoke($"попытка {i + 1}: {last}"); }
-            if (!_closed) Fail("Связь с датчиком пропала и не восстановилась. Подключитесь ещё раз. (" + last + ")");
+                catch (Exception ex) { Log?.Invoke($"попытка {i + 1}: {ex.Message}"); }
         }
 
-        private void Fail(string text)
+        private void Fail(string text, bool stay)
         {
             lock (_lock) if (_closed) return;
-            Log?.Invoke(text); Dispose();
+            Log?.Invoke(text); if (stay) _wifi?.Forget(); Dispose();
             Lost?.Invoke(text);
         }
 

@@ -1,7 +1,7 @@
-name: Contact sensor on Windows
+name: Vibration monitor on Windows
 on:
   push:
-    paths: ['touch-windows/**', touch-android/assets/index.html, .github/workflows/touch-windows.yml]
+    paths: ['touch-windows/**', .github/workflows/touch-windows.yml]
 permissions:
   contents: read
 jobs:
@@ -14,14 +14,13 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - run: dotnet build touch-windows/tests -c Release -o check
-      - run: node touch-windows/tests/compare.js check/Check.dll
       - run: dotnet check/Check.dll
       - run: dotnet publish touch-windows/src/App/App.csproj -c Release -o publish
       - name: Start the program itself
         shell: pwsh
         run: |
           $p = Start-Process publish\Kasanie.exe -ArgumentList --demo -PassThru
-          Start-Sleep 68 # 40 s of the background, then the contact from the 14th to the 34th second
+          Start-Sleep 30 # the demo records "before" at once and grows louder 12 s later
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
@@ -34,5 +33,5 @@ jobs:
           Get-Content publish\zhurnal.txt -Encoding UTF8 | Select-Object -First 25
           if (-not (Select-String -Path publish\zhurnal.txt -Pattern 'подтверждать каждый пакет: да' -Encoding UTF8 -Quiet)) { throw 'packets are not acknowledged at once' }
           "title: $($p.MainWindowTitle)"
-          if ($p.MainWindowTitle -notlike '*1.5') { throw 'another window is shown' }
+          if ($p.MainWindowTitle -notlike '*2.0') { throw 'another window is shown' }
           Stop-Process $p
