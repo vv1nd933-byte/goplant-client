@@ -27,9 +27,17 @@ namespace Kasanie
         private readonly Label _text = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopCenter, Font = new Font("Segoe UI", 14f), Padding = new Padding(12, 4, 12, 0), UseMnemonic = false };
         private readonly TableLayoutPanel _state = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, Margin = new Padding(3) };
         private readonly TracePanel _trace = new TracePanel { Dock = DockStyle.Fill, Margin = new Padding(3) };
-        private readonly Label _log = new Label { Dock = DockStyle.Fill, ForeColor = Color.DimGray, UseMnemonic = false };
+        private readonly Label _log = new Label { AutoSize = true, MaximumSize = new Size(330, 0), ForeColor = Color.DimGray, UseMnemonic = false };
         private readonly TextBox _gap = new TextBox { Width = 70 }, _pitch = new TextBox { Width = 70 }, _pump = new TextBox { Width = 150, MaxLength = 60 };
         private readonly Label _turns = new Label { AutoSize = true, MaximumSize = new Size(330, 0), Font = new Font("Segoe UI", 10f, FontStyle.Bold), Margin = new Padding(3, 4, 3, 10) };
+        private readonly Settings _settings = new Settings();
+        private readonly Chart[] _charts =      // по порядку Reference.Names
+        {
+            new Chart("Спектр, мм/с СКЗ", "мм/с", .05, 100, 200, 50, 100, 500, 1000), new Chart("Огибающая, 1–10 кГц", "g", .005, 50), new Chart("Спектр огибающей", "g", .0005, 10, 50, 20, 100, 200)
+        };
+        private readonly NumericUpDown[] _yellow = new NumericUpDown[Reference.Count], _red = new NumericUpDown[Reference.Count];
+        private readonly Label[] _now = new Label[Reference.Count];
+        private Spectra _shown;
         private readonly Timer _timer = new Timer { Interval = 60 };
         private readonly Voice _voice = new Voice();
 
@@ -38,9 +46,9 @@ namespace Kasanie
 
         public MainForm(bool demo)
         {
-            Text = "Касание бронедиска 1.2";
+            Text = "Касание бронедиска 1.3";
             SuspendLayout(); AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi; Font = new Font("Segoe UI", 10f);
-            ClientSize = new Size(1060, 660); MinimumSize = new Size(940, 620); StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(1240, 780); MinimumSize = new Size(980, 640); StartPosition = FormStartPosition.CenterScreen;
 
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6, 4, 6, 4) };
             top.Controls.AddRange(new Control[] { _wifi, _connect, _demo, _info });
@@ -51,21 +59,42 @@ namespace Kasanie
             second.Controls.AddRange(new Control[] { _again, _sound });
             _rpmLine = Line(Lbl("Обороты насоса (не двигателя)"), _rpm); _rpmLine.Margin = new Padding(14, 0, 0, 0);
             var how = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0, 0, 0, 4) }; how.Controls.AddRange(new Control[] { _works, _hand, _rpmLine });
-            var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new Padding(6, 0, 6, 6) };
-            left.RowStyles.Add(new RowStyle(SizeType.AutoSize)); left.RowStyles.Add(new RowStyle(SizeType.Percent, 62)); left.RowStyles.Add(new RowStyle(SizeType.Absolute, 72)); left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            left.RowStyles.Add(new RowStyle(SizeType.AutoSize)); left.RowStyles.Add(new RowStyle(SizeType.Percent, 38)); left.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
+            var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(6, 0, 6, 6) };
+            left.RowStyles.Add(new RowStyle(SizeType.AutoSize)); left.RowStyles.Add(new RowStyle(SizeType.Percent, 24)); left.RowStyles.Add(new RowStyle(SizeType.Absolute, 60)); left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            left.RowStyles.Add(new RowStyle(SizeType.Percent, 76));
             left.Controls.Add(how, 0, 0); left.Controls.Add(_state, 0, 1); left.Controls.Add(_go, 0, 2); left.Controls.Add(second, 0, 3);
-            left.Controls.Add(Lbl("Громкость трения за 30 с. Красная линия: порог касания."), 0, 4); left.Controls.Add(_trace, 0, 5); left.Controls.Add(_log, 0, 6);
+            var friction = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(3) };
+            friction.RowStyles.Add(new RowStyle(SizeType.AutoSize)); friction.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            friction.Controls.Add(Lbl("Признак касания за 30 с, красная линия: порог"), 0, 0); friction.Controls.Add(_trace, 0, 1);
+            var charts = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0) };
+            for (int i = 0; i < 2; i++) { charts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); charts.RowStyles.Add(new RowStyle(SizeType.Percent, 50)); }
+            charts.Controls.Add(_charts[0], 0, 0); charts.Controls.Add(_charts[1], 1, 0); charts.Controls.Add(friction, 0, 1); charts.Controls.Add(_charts[2], 1, 1);
+            left.Controls.Add(charts, 0, 4);
 
-            var right = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 370, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, BackColor = Color.FromArgb(238, 242, 255), Padding = new Padding(12, 8, 6, 6) };
-            right.Controls.Add(Head("Как работать"));
+            FlowLayoutPanel Page() => new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, BackColor = Color.FromArgb(238, 242, 255), Padding = new Padding(8, 4, 4, 4) };
+            var tabs = new TabControl { Dock = DockStyle.Right, Width = 380 }; var right = Page(); var help = Page();
+            foreach (var (name, page) in new[] { ("Пороги и запись", right), ("Как работать", help) }) { var t = new TabPage(name); t.Controls.Add(page); tabs.TabPages.Add(t); }
+            right.Controls.Add(Head("Зоны: во сколько раз больше исходного"));
+            var zones = new TableLayoutPanel { AutoSize = true, ColumnCount = 4, Margin = new Padding(0) };
+            zones.Controls.AddRange(new Control[] { Lbl(""), Lbl("Жёлтая"), Lbl("Красная"), Lbl("Сейчас") });
+            for (int i = 0; i < Reference.Count; i++)
+            {
+                int k = i; _yellow[i] = Factor(_settings.Number("yellow" + i, 2)); _red[i] = Factor(_settings.Number("red" + i, 3)); _now[i] = Lbl("–"); _now[i].Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+                _yellow[i].ValueChanged += (s, e) => { if (_red[k].Value < _yellow[k].Value) _red[k].Value = _yellow[k].Value; Limits(); };
+                _red[i].ValueChanged += (s, e) => { if (_yellow[k].Value > _red[k].Value) _yellow[k].Value = _red[k].Value; Limits(); };
+                zones.Controls.AddRange(new Control[] { Lbl(Reference.Names[i]), _yellow[i], _red[i], _now[i] });
+            }
+            right.Controls.Add(zones);
+            right.Controls.AddRange(Help("Сравнение начинается после «Зафиксировать уровень» и работает на работающем насосе. Серая линия на графиках: исходный сигнал. Чем меньше число, тем раньше предупреждение и тем больше ложных."));
             _worksHelp = Help(
                 "1. Датчик поставьте заранее на магните на переднюю крышку, ближе к бронедиску, на чистый металл. К вращающимся частям не тянитесь.",
                 "2. Впишите обороты насоса. По ним программа ищет трение, которое повторяется раз в оборот.",
-                "3. Пока зазор заведомо есть, замерьте фон: 40 секунд обычной работы. Расход и плотность не меняйте.",
+                "3. Смотрите спектр, пока зазор заведомо есть. Когда он устоится и пройдёт 40 секунд, нажмите «Зафиксировать уровень». Расход и плотность не меняйте.",
+                "Ползунок слева от графика меняет масштаб. «Авто» возвращает его к сигналу.",
                 "4. Подавайте понемногу и после каждой подачи ждите 5 секунд.",
                 "5. Загорелось «КАСАНИЕ»: сразу отведите на зазор из руководства и проверьте ещё 20 секунд.",
-                "6. Изменились обороты, расход или плотность: сделайте фон заново.");
+                "6. Жёлтая и красная зона: сигнал вырос против исходного в заданное число раз. Причиной может быть и режим насоса.",
+                "7. Изменились обороты, расход или плотность: нажмите «Новый уровень».");
             _handHelp = Help(
                 "1. Насос остановлен и заблокирован от пуска. Вал крутят только вручную.",
                 "2. Поставьте датчик на магните на переднюю крышку, ближе к бронедиску, на чистый металл.",
@@ -73,13 +102,13 @@ namespace Kasanie
                 "4. Поскребите отвёрткой по корпусу у бронедиска. Не загорелось «КАСАНИЕ»: переставьте датчик.",
                 "5. Подавайте узел вперёд понемногу и каждый раз проворачивайте вал на полный оборот.",
                 "6. После касания отведите колесо на зазор из руководства, затяните узел и проверьте ещё одним оборотом.");
-            right.Controls.AddRange(_worksHelp); right.Controls.AddRange(_handHelp);
-            right.Controls.AddRange(Help("Порог предварительный, контролируйте зазор и привычным способом. Программа слышит само касание, но не знает, сколько до него осталось. Резиновый бронедиск трётся тихо, касание можно пропустить."));
+            help.Controls.AddRange(_worksHelp); help.Controls.AddRange(_handHelp);
+            help.Controls.AddRange(Help("Порог предварительный, контролируйте зазор и привычным способом. Программа слышит само касание, но не знает, сколько до него осталось. Резиновый бронедиск трётся тихо, касание можно пропустить."));
             right.Controls.Add(Head("На сколько отвести гайку"));
             right.Controls.Add(Line(Lbl("Зазор, мм"), _gap, Lbl("Шаг резьбы, мм"), _pitch)); right.Controls.Add(_turns);
-            right.Controls.Add(Head("Запись")); right.Controls.Add(Line(Lbl("Насос"), _pump)); right.Controls.Add(_save);
+            right.Controls.Add(Head("Запись")); right.Controls.Add(Line(Lbl("Насос"), _pump)); right.Controls.Add(_save); right.Controls.Add(Head("События")); right.Controls.Add(_log);
 
-            Controls.Add(left); Controls.Add(right); Controls.Add(top);
+            Controls.Add(left); Controls.Add(tabs); Controls.Add(top);
             ResumeLayout(false); PerformLayout();
             var room = Screen.FromPoint(Cursor.Position).WorkingArea.Size;   // при крупном масштабе окно не должно выйти за экран
             MinimumSize = new Size(Math.Min(MinimumSize.Width, room.Width), Math.Min(MinimumSize.Height, room.Height));
@@ -96,8 +125,10 @@ namespace Kasanie
             _gap.TextChanged += (s, e) => Turns(); _pitch.TextChanged += (s, e) => Turns(); Turns();
             _state.Resize += (s, e) => Fit(true);
             _timer.Tick += (s, e) => Follow(true);
-            FormClosing += (s, e) => { _timer.Stop(); Disconnect(null); };
-            Shown += async (s, e) => { if (demo) { await Demo(); _session?.Next(); } };
+            FormClosing += (s, e) => { _timer.Stop(); Remember(); Disconnect(null); };
+            Shown += async (s, e) => { if (demo) { await Demo(); while (_session != null && !_session.Ready) await Task.Delay(200); _session?.Next(); } };
+            _rpm.Text = _settings["rpm"]; _gap.Text = _settings["gap"]; _pitch.Text = _settings["pitch"]; _hand.Checked = _settings["hand"] == "1";
+            for (int i = 0; i < _charts.Length; i++) _charts[i].Manual = _settings.Number("scale" + i, 0);
             Setup(); Ready(); _timer.Start();
         }
 
@@ -117,6 +148,31 @@ namespace Kasanie
         }
         private static void Set(Control c, string t) { if (c.Text != t) c.Text = t; }
 
+        private static NumericUpDown Factor(double v) => new NumericUpDown { DecimalPlaces = 1, Increment = .1m, Minimum = 1.1m, Maximum = 100, Width = 62, Value = (decimal)Math.Clamp(v, 1.1, 100) };
+        private void Limits() { _shown = null; _session?.SetLimits(_yellow.Select(n => (double)n.Value).ToArray(), _red.Select(n => (double)n.Value).ToArray()); }
+
+        private void Remember()
+        {
+            _settings["rpm"] = _rpm.Text; _settings["gap"] = _gap.Text; _settings["pitch"] = _pitch.Text; _settings["hand"] = _hand.Checked ? "1" : "0";
+            for (int i = 0; i < Reference.Count; i++) { _settings.Number("yellow" + i, (double)_yellow[i].Value); _settings.Number("red" + i, (double)_red[i].Value); _settings.Number("scale" + i, _charts[i].Manual); }
+            _settings.Save();
+        }
+
+        /// <summary>Графики и кратности, только когда пришли новые данные.</summary>
+        private void Draw()
+        {
+            var s = _saved?.Spectra; if (s == null || s == _shown) return; _shown = s;
+            var was = _saved.Reference; bool zones = _works.Checked; double turn = zones && Read(_rpm, out var rpm) ? rpm / 60 : 0;
+            void One(int i, double[] now, double step, double[] level) => _charts[i].Show(now, step, level, zones ? (double)_yellow[i].Value : 0, zones ? (double)_red[i].Value : 0, turn);
+            One(0, s.Velocity, _saved.LineHz, was?.Velocity); One(1, s.Envelope, .001, was == null ? null : new[] { was.EnvelopePeak }); One(2, s.EnvelopeLines, Analyzer.EnvelopeLineHz, was?.EnvelopeLines);
+            var ratios = _saved.Ratios;
+            for (int i = 0; i < Reference.Count; i++)
+            {
+                Set(_now[i], ratios == null || !zones ? "–" : "×" + ratios[i].Ratio.ToString("0.0"));
+                _now[i].ForeColor = ratios == null || !zones ? Ink : ratios[i].Ratio > (double)_red[i].Value ? Bad : ratios[i].Ratio > (double)_yellow[i].Value ? Color.FromArgb(180, 120, 0) : Good;
+            }
+        }
+
         /// <summary>Как регулируют: выбранный режим и обороты.</summary>
         private void Setup()
         {
@@ -134,8 +190,8 @@ namespace Kasanie
             Set(_connect, on && !demo ? "Отключить" : "Подключить датчик"); _connect.Enabled = !_busy && !demo;
             Set(_demo, demo && on ? "Закончить демо" : "Демо"); _demo.Enabled = !_busy && (!on || demo);
             var stage = on ? _session.Stage : Stage.Off;
-            Set(_go, on ? _session.ButtonText : "Замерить фон"); bool could = _go.Enabled;
-            _go.Enabled = on && stage != Stage.Quiet && stage != Stage.Turn;
+            Set(_go, on ? _session.ButtonText : _works.Checked ? "Зафиксировать уровень" : "Замерить фон"); Set(_again, _works.Checked ? "Новый уровень" : "Фон заново"); bool could = _go.Enabled;
+            _go.Enabled = on && _session.Ready;
             if (_go.Enabled && !could && !(ActiveControl is TextBox)) _go.Focus();   // иначе пробел попал бы в «Фон заново»
             _go.BackColor = _go.Enabled ? Blue : Color.FromArgb(160, 170, 200);
             _rpm.Enabled = stage == Stage.Off;
@@ -155,11 +211,12 @@ namespace Kasanie
             var back = v.Tone switch { Tone.Good => Good, Tone.Bad => Bad, Tone.Warn => Warn, _ => Color.White };
             if (_state.BackColor != back) { _state.BackColor = back; _title.ForeColor = _text.ForeColor = v.Tone == Tone.Good || v.Tone == Tone.Bad ? Color.White : Ink; }
             if (_saved != null) { _trace.Show(_saved.Trace); Set(_log, string.Join("\n", _saved.LastEvents(4))); }
+            Draw();
             if (s == null) { _voice.State(null); return; }
 
             if (timer && s.Stage != _was && (s.Stage == Stage.Hand || s.Stage == Stage.Watch && _was == Stage.Turn)) _voice.Play("step");
             _was = s.Stage;
-            _voice.State(lost ? "lost" : s.State switch { Heard.Touch => "touch", Heard.Repeat => "repeat", Heard.Louder => "repeat", Heard.Quieter => "repeat", Heard.Clean => "alive", Heard.Still => "alive", _ => null });
+            _voice.State(lost ? "lost" : s.Zone == Zone.Red ? "touch" : s.Zone == Zone.Yellow && s.State != Heard.Touch ? "repeat" : s.State switch { Heard.Touch => "touch", Heard.Repeat => "repeat", Heard.Louder => "repeat", Heard.Quieter => "repeat", Heard.Clean => "alive", Heard.Still => "alive", _ => null });
             if (_emulator != null)
             {
                 double t = s.WatchSec;
@@ -199,7 +256,7 @@ namespace Kasanie
                 await link.Open();
                 var s = new Session(link.Rate, Protocol.DefaultCalibration / Protocol.Sensitivity, _emulator != null);
                 link.Samples += s.Push; link.Gap += s.Lose; link.Lost += t => Ui(() => { if (_link == link) Disconnect(t); });
-                _link = link; _session = _saved = s; Setup(); _was = Stage.Off; _knocked = false;
+                _link = link; _session = _saved = s; _shown = null; Setup(); Limits(); _was = Stage.Off; _knocked = false;
                 link.Start(); Awake(true);
             }
             catch (Exception ex) when (ex is IOException || ex is SocketException || ex is TimeoutException || ex is InvalidOperationException || ex is OperationCanceledException)

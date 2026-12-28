@@ -74,8 +74,10 @@ namespace Kasanie
                 for (int i = 0; i < N; i++, n++)
                 {
                     double q = shift + n / (double)rate, h = knock >= 0 && q >= 0 && q < 1 ? 5000 * Math.Exp(-q / .03) * Math.Sin(2 * Math.PI * 1800 * q) : 0;
+                    // Работающий насос: оборотная 3 мм/с и лопаточная (5 лопаток) 2 мм/с.
+                    double turn = 2 * Math.PI * Rpm / 60 * n / rate, hum = sound < Sound.Run ? 0 : (Math.Sin(turn) + 10 / 3d * Math.Sin(5 * turn)) * Rpm * .0985;
                     double loud = sound == Sound.RunRub && n / (double)rate * Rpm / 60 % 1 < .2 ? 1.6 : 1; double R() => (rnd.NextDouble() * 2 - 1) * a * loud;
-                    Put(2 * i, R() + h * .5); Put(2 * i + 1, R() + h * .4); Put(2 * N + 2 * i, n % 1000); Put(2 * N + 2 * i + 1, 2000 + R() + h);
+                    Put(2 * i, R() + h * .5 + hum); Put(2 * i + 1, R() + h * .4); Put(2 * N + 2 * i, n % 1000); Put(2 * N + 2 * i + 1, 2000 + R() + h);
                 }
                 s.Write(Pack(Cmd.Data, p));
             }

@@ -13,7 +13,7 @@ internal static class Program
     private static async Task<int> Main(string[] a)
     {
         if (a.Length > 0) { States(a[0], int.Parse(a[1])); return 0; }
-        Addresses(); Noises(); await Task.WhenAll(Flow(), RunFlow()); Console.WriteLine("OK"); return 0;
+        Addresses(); Speed(); Noises(); await Task.WhenAll(Flow(), RunFlow()); Console.WriteLine("OK"); return 0;
     }
 
     // Для compare.js: файл int16, три оси подряд; первые 5 с тишина, следующие 20 с вращение, дальше контроль.
@@ -41,6 +41,18 @@ internal static class Program
         Network.Adapters();
     }
 
+    // 50 Гц, 5 мм/с СКЗ по одной оси: спектр и общий уровень должны показать то же самое.
+    private static void Speed()
+    {
+        foreach (int rate in new[] { 24000, 48000 })
+        {
+            const double g = .00046; double a = 5 * Math.Sqrt(2) * 2 * Math.PI * 50 / 9806.65 / g; Spectra last = null; var an = new Analyzer(rate, g);
+            var x = Enumerable.Range(0, rate * 6).Select(i => (short)Math.Round(1000 + a * Math.Sin(2 * Math.PI * 50 * i / rate))).ToArray(); var no = new short[x.Length];
+            an.Push(new[] { no, x, no }, s => last = s); int top = Array.IndexOf(last.Velocity, last.Velocity.Max());
+            Is(Math.Abs(last.VelocityRms - 5) < .1 && Math.Abs(top * an.LineHz - 50) < an.LineHz && last.Velocity[top] > 4.2 && last.Velocity[top] < 5.1, $"мм/с на {rate}: {last.VelocityRms} {last.Velocity[top]}");
+        }
+    }
+
     private static void Is(bool ok, string what) { if (!ok) throw new Exception("не прошло: " + what); }
     private static async Task Until(Func<bool> f, double sec, string what)
     {
@@ -50,10 +62,11 @@ internal static class Program
 
     // Придуманный шум работающего насоса. from: когда началось касание, duty: часть оборота, db: насколько громче,
     // err: ошибка введённых оборотов, own: своё биение насоса, drift: дБ, stop: насос остановлен.
-    private static (Heard[] States, double Delay) Pump(double rpm, double sec, double from = 1e9, double duty = 0, double db = 0, double err = 0, double own = .1, double drift = 0, bool knock = false, double stop = 1e9)
+    private static (Heard[] States, double Delay, Zone Zone) Pump(double rpm, double sec, double from = 1e9, double duty = 0, double db = 0, double err = 0, double own = .1, double drift = 0, bool knock = false, double stop = 1e9)
     {
         const int rate = 24000, n = 240; var rnd = new Random(1); double R() => rnd.NextDouble() * 2 - 1;
         var levels = new Levels(rate, .00046, Detector.Fine); var track = new Track(rpm * (1 + err)); var first = new List<Track.Result>(); Running run = null;
+        var analyzer = new Analyzer(rate, .00046); var usual = new List<Spectra>(); Reference reference = null; var trigger = new Trigger(); var zone = Zone.None; double[] yellow = { 2, 2, 2 }, red = { 3, 3, 3 };
         var states = new List<Heard>(); double hit = double.NaN, now = 0;
         for (int i = 0; i < sec * 100; i++)
         {
@@ -65,19 +78,23 @@ internal static class Program
                 double k = knock && t > 44 && t % .8 < .05 ? 8000 * Math.Exp(-(t % .8) / .01) * R() : 0;
                 foreach (var x in c) x[j] = (short)(R() * a + R() * more + k);
             }
+            analyzer.Push(c, s =>
+            {
+                if (now < 40) usual.Add(s); else { reference ??= new Reference(usual); trigger.Push(reference.Compare(s), yellow, red); if (trigger.Zone > zone) zone = trigger.Zone; }
+            });
             levels.Push(c, l =>
             {
                 if (run == null) { var r = track.Push(l); if (r != null) first.Add(r); if (now >= 40) run = new Running(new Usual(first), track); }
                 else if (run.Push(l)) { states.Add(run.State.Value); if (run.State == Heard.Touch && double.IsNaN(hit)) hit = now - from; }
             });
         }
-        return (states.Distinct().OrderBy(x => x).ToArray(), hit);
+        return (states.Distinct().OrderBy(x => x).ToArray(), hit, zone);
     }
 
     private static void Noises()
     {
-        void Only(string what, (Heard[] States, double) r, params Heard[] want) => Is(r.States.SequenceEqual(want), what + ": " + string.Join(",", r.States));
-        void Touch(string what, (Heard[], double Delay) r) { Is(r.Delay > 0 && r.Delay < 6, $"касание {what}: {r.Delay}"); Console.WriteLine($"касание на ходу, {what}: через {r.Delay:0.0} с"); }
+        void Only(string what, (Heard[] States, double, Zone Zone) r, params Heard[] want) => Is(r.States.SequenceEqual(want) && (r.Zone == Zone.None || what == "стуки"), what + ": " + r.Zone + " " + string.Join(",", r.States));
+        void Touch(string what, (Heard[], double Delay, Zone Zone) r) { Is(r.Delay > 0 && r.Delay < 6 && r.Zone != Zone.None, $"касание {what}: {r.Delay}"); Console.WriteLine($"касание на ходу, {what}: через {r.Delay:0.0} с"); }
         Parallel.Invoke(
             () => Only("ровный шум, 250", Pump(250, 90), Heard.Clean), () => Only("ровный шум, 1000", Pump(1000, 90), Heard.Clean),
             () => Only("шум плывёт", Pump(450, 120, drift: 1), Heard.Clean), () => Only("стуки", Pump(450, 90, knock: true), Heard.Clean),
@@ -95,17 +112,22 @@ internal static class Program
         await link.Open(); var s = new Session(link.Rate, .00046, false);
         link.Samples += s.Push; link.Gap += s.Lose; link.Start();
         s.Setup(true, 0); s.Next(); Is(s.Stage == Stage.Off && s.View().Title == "Обороты?", "без оборотов");
-        s.Setup(true, 450); s.Next(); Is(s.View().Title == "Запоминаю шум", "замер на ходу");
-        await Until(() => s.State == Heard.Clean, 48, "фон на ходу"); emu.Knock(); await Task.Delay(2500); Is(s.State == Heard.Clean, "стук на ходу: " + s.State);
+        s.Setup(true, 450); s.Next(); Is(s.Stage == Stage.Off && !s.Ready && s.View().Title == "Калибровка", "рано фиксировать");
+        await Until(() => s.Spectra != null, 6, "живой спектр"); int turn = (int)Math.Round(7.5 / s.LineHz); Is(s.Spectra.Velocity.Skip(turn - 1).Take(3).Max() is > 2.3 and < 3.4, "оборотная 3 мм/с");
+        await Until(() => s.Ready, 44, "шум набран"); s.Next(); Is(s.Reference != null && s.Stage == Stage.Watch, "уровень зафиксирован");
+        await Until(() => s.State == Heard.Clean, 6, "контроль на ходу"); emu.Knock(); await Task.Delay(4500); Is(s.State == Heard.Clean && s.Zone == Zone.None, "стук на ходу: " + s.State + " " + s.Zone);
         emu.Now = Emulator.Sound.RunRub; var t0 = DateTime.UtcNow; await Until(() => s.State == Heard.Touch, 6, "касание на ходу");
         Console.WriteLine($"касание на ходу через {(DateTime.UtcNow - t0).TotalSeconds:0.0} с");
         s.Next(); await Task.Delay(6500); s.Next(); Is(s.View().Title == "ЗАДЕВАЕТ", "проверка с касанием на ходу");
         emu.Now = Emulator.Sound.Run; await Task.Delay(300); s.Next(); s.Next(); await Task.Delay(8000); s.Next(); Is(s.View().Text.StartsWith("Слишком коротко"), "короткая проверка на ходу");
         s.Next(); s.Next(); await Task.Delay(19800); s.Next(); Is(s.View().Title == "ЧИСТО", "чистая проверка на ходу: " + s.View());
         emu.Now = Emulator.Sound.RunLoud; s.Next(); s.Next(); await Task.Delay(19800); s.Next(); Is(s.View().Text.StartsWith("Шум не такой"), "проверка при другом шуме: " + s.View());
-        emu.Now = Emulator.Sound.Quiet; s.Next(); await Until(() => s.State == Heard.Quieter, 7, "насос остановлен");
+        s.SetLimits(new[] { 1.2, 1.2, 1.2 }, new[] { 9d, 9, 9 }); s.Next(); await Until(() => s.Zone == Zone.Yellow && s.State != Heard.Touch, 6, "жёлтая зона"); Is(s.View().Title == "ЖЁЛТАЯ ЗОНА" && s.View().Text.Contains("×1,"), "жёлтая зона: " + s.View());
+        s.SetLimits(new[] { 1.2, 1.2, 1.2 }, new[] { 1.3, 1.3, 1.3 }); await Until(() => s.Zone == Zone.Red, 3, "красная зона"); Is(s.View().Title == "КРАСНАЯ ЗОНА", "красная зона: " + s.View());
+        s.SetLimits(new[] { 2d, 2, 2 }, new[] { 3d, 3, 3 });
+        emu.Now = Emulator.Sound.Quiet; await Until(() => s.State == Heard.Quieter && s.Zone == Zone.None, 7, "насос остановлен");
         var m = new MemoryStream(); s.Save(m); using var zip = new ZipArchive(m); using var info = new StreamReader(zip.GetEntry("info.csv").Open());
-        Is(info.ReadToEnd().Contains("Порог биения"), "info.csv на ходу");
+        Is(info.ReadToEnd().Contains("Порог биения"), "info.csv на ходу"); Is(zip.GetEntry("spektr.csv") != null, "spektr.csv");
         s.Setup(false, 450); Is(s.Stage == Stage.Off && s.State == null, "смена режима"); s.Next(); Is(s.Stage == Stage.Quiet, "после смены режима");
     }
 
@@ -130,7 +152,7 @@ internal static class Program
         emu.Speed = .6; await Until(() => link.Late == 1, 4, "сброс очереди"); emu.Speed = 1; await Until(() => !link.Waiting, 4, "сигнал после сброса");
         await Task.Delay(500); s.Next(); Is(s.View().Text.StartsWith("Часть сигнала"), "потеря в проверке: " + s.View()); Is(lost == null, "связь: " + lost);
         var m = new MemoryStream(); s.Save(m); using var zip = new ZipArchive(m); var names = zip.Entries.Select(e => e.Name).ToArray();
-        Is(names.Length == 3 && names[0].StartsWith("fon ") && names[1].StartsWith("kontrol ") && names[2] == "info.csv", string.Join(",", names));
+        Is(names.Length == 4 && names[3] == "spektr.csv" && names[0].StartsWith("fon ") && names[1].StartsWith("kontrol ") && names[2] == "info.csv", string.Join(",", names));
         foreach (var e in zip.Entries.Take(2))
         {
             var b = new MemoryStream(); e.Open().CopyTo(b); var h = b.ToArray(); double sec = (h.Length - 34) / 8.0 / 24000;
