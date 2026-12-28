@@ -34,12 +34,12 @@ namespace Kasanie
         private readonly Voice _voice = new Voice();
 
         private Link _link; private Session _session; private Emulator _emulator;
-        private bool _busy; private Stage _was; private bool _knocked; private string _note;
+        private bool _busy, _noAddress; private Stage _was; private bool _knocked; private string _note;
 
         public MainForm(bool demo)
         {
-            Text = "Касание бронедиска 1.1";
-            Font = new Font("Segoe UI", 10f); AutoScaleMode = AutoScaleMode.Dpi;
+            Text = "Касание бронедиска 1.2";
+            SuspendLayout(); AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi; Font = new Font("Segoe UI", 10f);
             ClientSize = new Size(1060, 660); MinimumSize = new Size(940, 620); StartPosition = FormStartPosition.CenterScreen;
 
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6, 4, 6, 4) };
@@ -49,8 +49,8 @@ namespace Kasanie
             _state.Controls.Add(_title, 0, 0); _state.Controls.Add(_text, 0, 1);
             var second = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0) };
             second.Controls.AddRange(new Control[] { _again, _sound });
-            _rpmLine = Line(Lbl("Обороты насоса в минуту (не двигателя)"), _rpm); _rpmLine.Margin = new Padding(14, 0, 0, 0);
-            var how = Line(_works, _hand, _rpmLine); how.Margin = new Padding(0, 0, 0, 4);
+            _rpmLine = Line(Lbl("Обороты насоса (не двигателя)"), _rpm); _rpmLine.Margin = new Padding(14, 0, 0, 0);
+            var how = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0, 0, 0, 4) }; how.Controls.AddRange(new Control[] { _works, _hand, _rpmLine });
             var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new Padding(6, 0, 6, 6) };
             left.RowStyles.Add(new RowStyle(SizeType.AutoSize)); left.RowStyles.Add(new RowStyle(SizeType.Percent, 62)); left.RowStyles.Add(new RowStyle(SizeType.Absolute, 72)); left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             left.RowStyles.Add(new RowStyle(SizeType.AutoSize)); left.RowStyles.Add(new RowStyle(SizeType.Percent, 38)); left.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
@@ -80,6 +80,10 @@ namespace Kasanie
             right.Controls.Add(Head("Запись")); right.Controls.Add(Line(Lbl("Насос"), _pump)); right.Controls.Add(_save);
 
             Controls.Add(left); Controls.Add(right); Controls.Add(top);
+            ResumeLayout(false); PerformLayout();
+            var room = Screen.FromPoint(Cursor.Position).WorkingArea.Size;   // при крупном масштабе окно не должно выйти за экран
+            MinimumSize = new Size(Math.Min(MinimumSize.Width, room.Width), Math.Min(MinimumSize.Height, room.Height));
+            Size = new Size(Math.Min(Width, room.Width), Math.Min(Height, room.Height));
 
             _wifi.Click += (s, e) => Open("ms-settings:network-wifi");
             _connect.Click += async (s, e) => { if (_link != null) Disconnect(null); else await Connect(Protocol.DefaultHost, Protocol.DefaultPort); };
@@ -144,7 +148,7 @@ namespace Kasanie
         private void Follow(bool timer)
         {
             var s = _session; Ready();
-            (Tone Tone, string Title, string Text) v = _busy ? (Tone.None, "Подключаюсь", "Ищу датчик…") : s == null ? (_note == null ? Tone.None : Tone.Bad, "Нет датчика", _note ?? "Подключите датчик или включите демо.") : s.View();
+            (Tone Tone, string Title, string Text) v = _busy ? (Tone.None, "Подключаюсь", _noAddress ? "Жду адрес от Wi-Fi датчика, до 20 секунд…" : "Ищу датчик…") : s == null ? (_note == null ? Tone.None : Tone.Bad, "Нет датчика", _note ?? "Подключите датчик или включите демо.") : s.View();
             bool lost = s != null && s.Stage != Stage.Off && (_link.Waiting || _link.Silent);
             if (lost) v = (Tone.Warn, "Нет данных", "Сигнал задержался. Не подавайте узел.");
             Set(_title, v.Title); Set(_text, v.Text); Fit(false);
@@ -191,6 +195,7 @@ namespace Kasanie
             var link = new Link(host, port);
             try
             {
+                if (_emulator == null && Network.Local(host) == null) { _noAddress = true; await Network.Wait(host, 20); _noAddress = false; }
                 await link.Open();
                 var s = new Session(link.Rate, Protocol.DefaultCalibration / Protocol.Sensitivity, _emulator != null);
                 link.Samples += s.Push; link.Gap += s.Lose; link.Lost += t => Ui(() => { if (_link == link) Disconnect(t); });
@@ -199,8 +204,8 @@ namespace Kasanie
             }
             catch (Exception ex) when (ex is IOException || ex is SocketException || ex is TimeoutException || ex is InvalidOperationException || ex is OperationCanceledException)
             {
-                link.Dispose(); _emulator?.Dispose(); _emulator = null; _link = null; _session = null;
-                Error("Нет связи с датчиком", ex.Message + "\n\nПроверьте:\n• датчик включён;\n• компьютер подключён к сети EIWISER или EIWISER-<номер>, пароль 88888888;\n• телефон с WiSER Vibe или «Касанием» отключён от датчика;\n• брандмауэр или VPN не мешает программе.");
+                bool demo = _emulator != null; link.Dispose(); _emulator?.Dispose(); _emulator = null; _link = null; _session = null;
+                Error("Нет связи с датчиком", (demo ? "" : Network.Explain(host, Network.Adapters()) + "\n\n") + "Ответ Windows: " + ex.Message);
             }
             finally { _busy = false; Follow(false); }
         }

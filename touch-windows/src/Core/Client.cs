@@ -40,7 +40,9 @@ namespace Kasanie
         public async Task ConnectAsync(string host, int port, int timeoutMs = 8000)
         {
             Write($"Подключение к {host}:{port}");
-            _tcp = new TcpClient { NoDelay = true };
+            // Привязка к адресу в сети датчика: иначе VPN или второй адаптер могут забрать соединение себе.
+            var own = Network.Local(host); Write("свой адрес в сети датчика: " + (own?.ToString() ?? "нет"));
+            _tcp = own == null ? new TcpClient(AddressFamily.InterNetwork) : new TcpClient(new System.Net.IPEndPoint(own, 0)); _tcp.NoDelay = true;
             using (var cts = new CancellationTokenSource(timeoutMs))
             {
                 try { await _tcp.ConnectAsync(host, port, cts.Token).ConfigureAwait(false); }

@@ -13,7 +13,7 @@ internal static class Program
     private static async Task<int> Main(string[] a)
     {
         if (a.Length > 0) { States(a[0], int.Parse(a[1])); return 0; }
-        Noises(); await Task.WhenAll(Flow(), RunFlow()); Console.WriteLine("OK"); return 0;
+        Addresses(); Noises(); await Task.WhenAll(Flow(), RunFlow()); Console.WriteLine("OK"); return 0;
     }
 
     // Для compare.js: файл int16, три оси подряд; первые 5 с тишина, следующие 20 с вращение, дальше контроль.
@@ -28,6 +28,17 @@ internal static class Program
         }
         var c = new Contact(new Background(Run(0, 5 * rate), Run(5 * rate, 25 * rate)));
         foreach (var l in Run(25 * rate, n)) Console.WriteLine(c.Push(l).ToString().ToLowerInvariant() + " " + c.Over.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private static void Addresses()
+    {
+        static List<Network.Adapter> Wifi(bool auto, params string[] a) => new List<Network.Adapter> { new Network.Adapter { Name = "Ethernet", Addresses = new[] { System.Net.IPAddress.Parse("10.0.0.5") } }, new Network.Adapter { Name = "Wi-Fi", Wireless = true, Automatic = auto, Addresses = a.Select(System.Net.IPAddress.Parse).ToArray() } };
+        string Say(List<Network.Adapter> a) => Network.Explain(Protocol.DefaultHost, a);
+        Is(Network.Local(Protocol.DefaultHost, Wifi(true, "192.168.4.2"))?.ToString() == "192.168.4.2" && Network.Local(Protocol.DefaultHost, Wifi(true, "192.168.1.7")) == null, "свой адрес");
+        Is(Say(Wifi(true)).Contains("не выдал") && Say(Wifi(true, "169.254.7.7")).Contains("169.254.7.7"), "нет адреса");
+        Is(Say(Wifi(false, "10.1.1.1")).StartsWith("На Wi-Fi вручную"), "адрес вручную"); Is(Say(Wifi(true, "192.168.1.7")).StartsWith("Компьютер в другой"), "другая сеть");
+        Is(Say(Wifi(true, "192.168.4.2")).StartsWith("Адрес в сети датчика есть"), "адрес есть"); Is(Say(Wifi(true).Take(1).ToList()).StartsWith("Wi-Fi на компьютере не"), "без Wi-Fi");
+        Network.Adapters();
     }
 
     private static void Is(bool ok, string what) { if (!ok) throw new Exception("не прошло: " + what); }
