@@ -13,7 +13,7 @@ internal static class Program
     private static async Task<int> Main(string[] a)
     {
         if (a.Length > 0) { States(a[0], int.Parse(a[1])); return 0; }
-        Addresses(); Speed(); Noises(); await Task.WhenAll(Flow(), RunFlow()); Console.WriteLine("OK"); return 0;
+        Addresses(); Speed(); Noises(); await Task.WhenAll(Flow(), RunFlow(), SlowFlow()); Console.WriteLine("OK"); return 0;
     }
 
     // Для compare.js: файл int16, три оси подряд; первые 5 с тишина, следующие 20 с вращение, дальше контроль.
@@ -131,6 +131,23 @@ internal static class Program
         s.Setup(false, 450); Is(s.Stage == Stage.Off && s.State == null, "смена режима"); s.Next(); Is(s.Stage == Stage.Quiet, "после смены режима");
     }
 
+    // Плохая связь: сигнал всё больше отстаёт, датчик рвёт соединение, часы датчика медленнее. Спектр и контроль должны работать.
+    private static async Task SlowFlow()
+    {
+        using var emu = new Emulator { Now = Emulator.Sound.Run, Speed = .7 }; using var link = new Link("127.0.0.1", emu.Port);
+        await link.Open(); var s = new Session(link.Rate, .00046, false); string lost = null; int gaps = 0; var log = new List<string>();
+        link.Samples += s.Push; link.Gap += s.Lose; link.Gap += () => gaps++; link.Lost += t => lost = t; link.Log += t => { lock (log) log.Add(t); };
+        s.Setup(true, 450); link.Start();
+        await Until(() => s.Spectra != null, 9, "спектр на медленной связи");
+        link.Urgent = true; await Until(() => gaps == 1, 20, "очередь принята"); Is(!link.Waiting && lost == null, "соединение цело");
+        lock (log) Is(log.Any(t => t.StartsWith("очередь ")) && !log.Any(t => t.StartsWith("связь пропала")), "очередь: " + string.Join("\n", log));
+        await Until(() => link.LagSec < .5, 2, "отставание сброшено"); emu.Speed = 1;
+        emu.Drop(); await Until(() => link.Waiting, 2, "обрыв замечен"); await Until(() => !link.Waiting && !link.Silent, 5, "связь восстановлена"); Is(lost == null && gaps == 2, "обрыв: " + lost);
+        emu.Pace = .93; await Until(() => { lock (log) return log.Any(t => t.StartsWith("очереди нет")); }, 25, "медленные часы");
+        int was = gaps; await Task.Delay(14000); Is(gaps == was && link.LagSec < .8, $"медленные часы это не отставание: {gaps - was}, {link.LagSec}");
+        lock (log) foreach (var t in log.Where(t => t.StartsWith("очеред"))) Console.WriteLine(t);
+    }
+
     private static async Task Flow()
     {
         using var emu = new Emulator(); using var link = new Link("127.0.0.1", emu.Port);
@@ -149,7 +166,7 @@ internal static class Program
         emu.Now = Emulator.Sound.Quiet; s.Next(); await Until(() => s.State == Heard.Still, 4, "вал стоит");
         emu.Now = Emulator.Sound.Turn; await Until(() => s.State == Heard.Clean, 4, "снова крутят");
         s.Next(); emu.Stall(1.2); await Until(() => link.Silent, 1.1, "молчание видно"); await Until(() => !link.Silent, 2, "сигнал вернулся");
-        emu.Speed = .6; await Until(() => link.Late == 1, 4, "сброс очереди"); emu.Speed = 1; await Until(() => !link.Waiting, 4, "сигнал после сброса");
+        s.Lose();
         await Task.Delay(500); s.Next(); Is(s.View().Text.StartsWith("Часть сигнала"), "потеря в проверке: " + s.View()); Is(lost == null, "связь: " + lost);
         var m = new MemoryStream(); s.Save(m); using var zip = new ZipArchive(m); var names = zip.Entries.Select(e => e.Name).ToArray();
         Is(names.Length == 4 && names[3] == "spektr.csv" && names[0].StartsWith("fon ") && names[1].StartsWith("kontrol ") && names[2] == "info.csv", string.Join(",", names));
@@ -160,6 +177,6 @@ internal static class Program
             Is(e.Name.StartsWith("fon") ? Math.Abs(sec - 25) < 1.5 : sec > 15 && sec < 61, e.Name + " " + sec);
             var at = DateTime.UnixEpoch.AddSeconds(BitConverter.ToDouble(h, 18)); Is(e.Name.Contains(Session.Stamp(at)), "время " + at);
         }
-        emu.Dispose(); await Until(() => lost != null, 5, "обрыв");
+        emu.Dispose(); await Until(() => lost != null, 30, "обрыв");
     }
 }

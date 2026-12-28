@@ -18,6 +18,11 @@ namespace Kasanie
         public volatile Sound Now = Sound.Quiet;
         /// <summary>Меньше 1: связь не успевает за датчиком и сигнал всё больше отстаёт.</summary>
         public double Speed = 1;
+        /// <summary>Настоящая частота датчика относительно заявленной, очереди при этом нет.</summary>
+        public double Pace = 1;
+        /// <summary>Датчик сам закрывает соединение.</summary>
+        public void Drop() => _drop = true;
+        private volatile bool _drop;
         /// <summary>Обороты работающего насоса (Run, RunRub).</summary>
         public double Rpm = 450;
         public byte[] LastStart;
@@ -54,18 +59,20 @@ namespace Kasanie
             s.Write(Pack(Cmd.Id, new byte[] { 0x40, 0xE2, 1, 0, 0, 0 }));      // 123456, WiSER 3X
             s.Write(Pack(Cmd.Battery, new byte[] { 0x42, 0x0E }));
             s.Write(Pack(Cmd.Calibration, BitConverter.GetBytes(.046f)));
-            bool on = false; int rate = 48000; long n = 0, start = 0, seen = 0; double due = 0; var rnd = new Random(1);
+            bool on = false, ending = false; int rate = 48000; long n = 0, left = 0, start = 0, seen = 0; double due = 0; var rnd = new Random(1);
             while (!_stop)
             {
                 if (c.Client.Poll(0, SelectMode.SelectRead))
                 {
                     int k = s.Read(cmd, 0, cmd.Length);
                     if (k == 0) return;
-                    if (cmd[0] == 5 && k >= 4) { rate = Protocol.Rates[cmd[1]]; on = true; n = 0; LastStart = cmd.AsSpan(0, k).ToArray(); start = seen = Stopwatch.GetTimestamp(); due = 0; }
-                    else if (cmd[0] == 2) on = false;
+                    if (cmd[0] == 5 && k >= 4) { rate = Protocol.Rates[cmd[1]]; on = true; ending = false; n = 0; LastStart = cmd.AsSpan(0, k).ToArray(); start = seen = Stopwatch.GetTimestamp(); due = 0; }
+                    else if (cmd[0] == 2) { ending = true; left = (long)((Stopwatch.GetTimestamp() - start) / (double)Stopwatch.Frequency * rate * Pace); }   // очередь датчик досылает
                 }
+                if (_drop) { _drop = false; return; }
+                if (ending && n >= left) on = false;
                 long now = Stopwatch.GetTimestamp();
-                due += (now - seen) / (double)Stopwatch.Frequency * rate * Speed; seen = now;   // сколько отсчётов связь уже пропустила
+                due += (now - seen) / (double)Stopwatch.Frequency * rate * Math.Min(Speed, Pace); seen = now;   // сколько отсчётов связь уже пропустила
                 if (!on || now < Interlocked.Read(ref _stallTill) || n > due) { Thread.Sleep(2); continue; }
                 const int N = 256; var p = new byte[N * 8];
                 void Put(int i, double v) => BinaryPrimitives.WriteInt16LittleEndian(p.AsSpan(i * 2), (short)Math.Round(v));

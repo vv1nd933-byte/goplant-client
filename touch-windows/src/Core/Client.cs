@@ -42,12 +42,13 @@ namespace Kasanie
             Write($"Подключение к {host}:{port}");
             // Привязка к адресу в сети датчика: иначе VPN или второй адаптер могут забрать соединение себе.
             var own = Network.Local(host); Write("свой адрес в сети датчика: " + (own?.ToString() ?? "нет"));
-            _tcp = own == null ? new TcpClient(AddressFamily.InterNetwork) : new TcpClient(new System.Net.IPEndPoint(own, 0)); _tcp.NoDelay = true;
+            _tcp = own == null ? new TcpClient(AddressFamily.InterNetwork) : new TcpClient(new System.Net.IPEndPoint(own, 0)); _tcp.NoDelay = true; _tcp.ReceiveBufferSize = 1 << 20;
             using (var cts = new CancellationTokenSource(timeoutMs))
             {
                 try { await _tcp.ConnectAsync(host, port, cts.Token).ConfigureAwait(false); }
                 catch (OperationCanceledException) { throw new TimeoutException($"{host}:{port} не отвечает."); }
             }
+            Write("подтверждать каждый пакет: " + SteadyWifi.QuickAck(_tcp.Client));
             _stream = _tcp.GetStream();
             Write("TCP открыт, ждём датчик");
             _ = Task.Factory.StartNew(ReadLoop, TaskCreationOptions.LongRunning);

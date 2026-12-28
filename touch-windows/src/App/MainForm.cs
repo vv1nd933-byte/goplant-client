@@ -46,8 +46,8 @@ namespace Kasanie
 
         public MainForm(bool demo)
         {
-            Text = "Касание бронедиска 1.3";
-            SuspendLayout(); AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi; Font = new Font("Segoe UI", 10f);
+            Text = "Касание бронедиска 1.4";
+            Journal.Open(Text); SuspendLayout(); AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi; Font = new Font("Segoe UI", 10f);
             ClientSize = new Size(1240, 780); MinimumSize = new Size(980, 640); StartPosition = FormStartPosition.CenterScreen;
 
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6, 4, 6, 4) };
@@ -197,7 +197,7 @@ namespace Kasanie
             _rpm.Enabled = stage == Stage.Off;
             _again.Enabled = on && stage != Stage.Off && stage != Stage.Quiet; _save.Enabled = _saved != null && _saved.HasRecord && !_saving;
             Set(_info, !on ? "Подключите компьютер к Wi-Fi EIWISER, пароль 88888888" : demo ? "Демо: на 8-й секунде контроля стук, на 14-й касание"
-                : $"WiSER 3X № {_link.Serial}{(_link.Battery is double b ? $", батарея {b:0.00} В" : "")}, {_link.Rate / 1000} кГц{(_link.Late > 0 ? $", сигнал отставал: {_link.Late} раз" : "")}");
+                : $"WiSER 3X № {_link.Serial}{(_link.Battery is double b ? $", батарея {b:0.00} В" : "")}, {_link.Rate / 1000} кГц{(_link.Late > 0 ? $", приём начинался заново: {_link.Late} раз" : "")}{(_link.LagSec > .8 ? $", отстаёт на {_link.LagSec:0.0} с" : "")}{(_link.Share < .9 ? $", доходит {100 * _link.Share:0} %" : "")}");
         }
 
         /// <summary>Экран и звук по состоянию. timer: вызов по таймеру, а не по кнопке.</summary>
@@ -205,8 +205,8 @@ namespace Kasanie
         {
             var s = _session; Ready();
             (Tone Tone, string Title, string Text) v = _busy ? (Tone.None, "Подключаюсь", _noAddress ? "Жду адрес от Wi-Fi датчика, до 20 секунд…" : "Ищу датчик…") : s == null ? (_note == null ? Tone.None : Tone.Bad, "Нет датчика", _note ?? "Подключите датчик или включите демо.") : s.View();
-            bool lost = s != null && s.Stage != Stage.Off && (_link.Waiting || _link.Silent);
-            if (lost) v = (Tone.Warn, "Нет данных", "Сигнал задержался. Не подавайте узел.");
+            bool lost = s != null && (_link.Waiting || _link.Silent);
+            if (lost) v = (Tone.Warn, "Нет данных", _link.Waiting ? "Связь пропала, подключаюсь снова. Не подавайте узел." : "Сигнал задержался. Не подавайте узел.");
             Set(_title, v.Title); Set(_text, v.Text); Fit(false);
             var back = v.Tone switch { Tone.Good => Good, Tone.Bad => Bad, Tone.Warn => Warn, _ => Color.White };
             if (_state.BackColor != back) { _state.BackColor = back; _title.ForeColor = _text.ForeColor = v.Tone == Tone.Good || v.Tone == Tone.Bad ? Color.White : Ink; }
@@ -215,7 +215,7 @@ namespace Kasanie
             if (s == null) { _voice.State(null); return; }
 
             if (timer && s.Stage != _was && (s.Stage == Stage.Hand || s.Stage == Stage.Watch && _was == Stage.Turn)) _voice.Play("step");
-            _was = s.Stage;
+            _was = s.Stage; _link.Urgent = s.Stage != Stage.Off;
             _voice.State(lost ? "lost" : s.Zone == Zone.Red ? "touch" : s.Zone == Zone.Yellow && s.State != Heard.Touch ? "repeat" : s.State switch { Heard.Touch => "touch", Heard.Repeat => "repeat", Heard.Louder => "repeat", Heard.Quieter => "repeat", Heard.Clean => "alive", Heard.Still => "alive", _ => null });
             if (_emulator != null)
             {
@@ -249,7 +249,7 @@ namespace Kasanie
         private async Task Connect(string host, int port)
         {
             _busy = true; _note = null; Follow(false);
-            var link = new Link(host, port);
+            var link = new Link(host, port); link.Log += Journal.Add;
             try
             {
                 if (_emulator == null && Network.Local(host) == null) { _noAddress = true; await Network.Wait(host, 20); _noAddress = false; }
@@ -262,6 +262,7 @@ namespace Kasanie
             catch (Exception ex) when (ex is IOException || ex is SocketException || ex is TimeoutException || ex is InvalidOperationException || ex is OperationCanceledException)
             {
                 bool demo = _emulator != null; link.Dispose(); _emulator?.Dispose(); _emulator = null; _link = null; _session = null;
+                Journal.Add(ex.ToString()); foreach (var a in Network.Adapters()) Journal.Add($"адаптер {a.Name}, Wi-Fi {a.Wireless}, DHCP {a.Automatic}: {string.Join(", ", a.Addresses.Select(x => x.ToString()))}");
                 Error("Нет связи с датчиком", (demo ? "" : Network.Explain(host, Network.Adapters()) + "\n\n") + "Ответ Windows: " + ex.Message);
             }
             finally { _busy = false; Follow(false); }

@@ -106,7 +106,9 @@ namespace Kasanie
         /// <summary>Часть сигнала пропала.</summary>
         public void Lose()
         {
-            lock (_lock) { _levels.Reset(); _analyzer.Reset(); _contact?.Gap(); _track?.Reset(); _run?.Gap(); if (Stage == Stage.Check) _checkLost = true; if (_contact != null || _run != null) AddTrace(null); }
+            lock (_lock) { _levels.Reset(); _analyzer.Reset(); _contact?.Gap(); _track?.Reset(); _run?.Gap(); if (Stage == Stage.Check && !_works) _checkLost = true;    // на ходу секунды без сигнала просто не засчитываются
+                if (_works && _now != Heard.Touch) _now = null;   // прежний ответ уже не про то, что сейчас
+                if (_contact != null || _run != null) AddTrace(null); }
         }
 
         private void AddTrace(double? v) { _trace.Add(v); if (_trace.Count > TraceLength) _trace.RemoveAt(0); }
