@@ -4,8 +4,8 @@ using System.Linq;
 
 namespace Kasanie
 {
-    // Тот же расчёт, что в touch-android/assets/index.html (блок detector). Менять только вместе:
-    // tests/compare.js сравнивает обе версии кадр за кадром.
+    // Расчёт для вала, который крутят рукой, тот же, что в touch-android/assets/index.html (блок detector). Менять только вместе:
+    // tests/compare.js сравнивает обе версии кадр за кадром. Расчёт для работающего насоса (Track, Usual, Running) пока только здесь.
     public static class Detector
     {
         /// <summary>Полосы, Гц. Первая нужна только чтобы слышать, крутится ли вал.</summary>
@@ -19,23 +19,31 @@ namespace Kasanie
         public const int Repeat = 3; public const double RepeatSec = 20;   // столько коротких звуков за столько секунд: возможно, касание раз в оборот
         public const double Hold = 1.5;             // с держится сообщение о касании
 
+        // Работающий насос: шум громкий, но ровный, поэтому касание видно как шум, который усиливается раз в оборот.
+        public const double Fine = .01;             // с, кадр
+        public const int Span = 400, Step = 25;     // кадров в окне (4 с) и между двумя результатами (0,25 с)
+        public const int Bins = 8;                  // частей оборота
+        public const double Drift = .04;            // настолько настоящие обороты могут отличаться от введённых
+        public const int Sure = 3;                  // столько результатов подряд это касание
+        public const double HoldRunning = 3;        // с держится сообщение о касании
+
         public static double Part(double[] sorted, double p) => sorted[Math.Min(sorted.Length - 1, (int)Math.Floor(sorted.Length * p))];
         public static double[] Sorted(IEnumerable<double> a) { var s = a.ToArray(); Array.Sort(s); return s; }
     }
 
-    /// <summary>Отсчёты трёх осей в уровни по полосам, дБ относительно 1 g, один кадр за 50 мс.</summary>
+    /// <summary>Отсчёты трёх осей в уровни по полосам, дБ относительно 1 g, один кадр за 50 мс (или Fine).</summary>
     public sealed class Levels
     {
-        private readonly int _size;
+        private readonly int _size, _settle;
         private readonly double[][][] _sos;
         private double[][][] _z;
         private double[] _sum, _first;
         private int _n, _skip;
         public double G;
 
-        public Levels(int rate, double g)
+        public Levels(int rate, double g, double frame = Detector.Frame)
         {
-            G = g; _size = (int)Math.Round(rate * Detector.Frame);
+            G = g; _size = (int)Math.Round(rate * frame); _settle = (int)Math.Round(.2 / frame);
             _sos = Detector.Bands.Select(b => { var h = Section(true, b[0], rate); var l = Section(false, b[1], rate); return new[] { h, h, l, l }; }).ToArray();
             Reset();
         }
@@ -49,7 +57,7 @@ namespace Kasanie
         public void Reset()
         {
             _z = Detector.Bands.Select(_ => new[] { new double[8], new double[8], new double[8] }).ToArray();
-            _sum = new double[Detector.Bands.Length]; _n = 0; _first = null; _skip = 4;   // фильтры успокаиваются
+            _sum = new double[Detector.Bands.Length]; _n = 0; _first = null; _skip = _settle;   // фильтры успокаиваются
         }
 
         public void Push(short[][] c, Action<double[]> ready)
@@ -117,7 +125,7 @@ namespace Kasanie
         }
     }
 
-    public enum Heard { Clean, Still, Knock, Repeat, Touch }
+    public enum Heard { Clean, Still, Knock, Repeat, Touch, Louder, Quieter }
 
     public sealed class Contact
     {
@@ -172,6 +180,110 @@ namespace Kasanie
                 : _shorts.Count >= Detector.Repeat ? Heard.Repeat
                 : over > 0 || _shorts.Count > 0 && t - _shorts[^1] < Detector.Hold ? Heard.Knock
                 : turning ? Heard.Clean : Heard.Still;
+        }
+    }
+
+    /// <summary>Складывает шум по обороту вала. Медиана по оборотам убирает стуки, которые не повторяются.</summary>
+    public sealed class Track
+    {
+        /// <summary>Уровень, дБ, и биение раз в оборот как доля уровня: расход меняет первое, касание ещё и второе.</summary>
+        public sealed class Result
+        {
+            public readonly double[] Level = new double[Detector.Bands.Length - 1], Swing = new double[Detector.Bands.Length - 1];
+            public bool Fell = true;    // последняя секунда намного тише первой: насос останавливается
+        }
+
+        private readonly double _turnsPerSec;
+        private readonly List<double[]> _e = new List<double[]>();
+        private int _n;
+
+        public Track(double rpm) { _turnsPerSec = rpm / 60; }
+        public void Reset() { _e.Clear(); _n = 0; }
+
+        /// <summary>null, пока нет нового результата.</summary>
+        public Result Push(double[] l)
+        {
+            const int span = Detector.Span, quarter = span / 4;
+            _e.Add(l.Skip(1).Select(v => Math.Pow(10, v / 10)).ToArray()); if (_e.Count > span) _e.RemoveAt(0);
+            if (++_n % Detector.Step != 0 || _e.Count < span) return null;
+            var r = new Result();
+            for (int b = 0; b < r.Level.Length; b++)
+            {
+                int k = b; var x = _e.Select(v => v[k]).ToArray(); double mid = Median(x);
+                if (Median(x.Skip(span - quarter)) > Median(x.Take(quarter)) / 2) r.Fell = false;
+                r.Level[b] = 10 * Math.Log10(x.Skip(span / 2).Average(v => Math.Min(v, 4 * mid)));
+                // Между двумя пробами оборотов сдвиг за окно не больше четверти оборота.
+                double best = 0; int steps = (int)Math.Ceiling(_turnsPerSec * span * Detector.Fine * Detector.Drift * 4);
+                for (int i = -steps; i <= steps; i++) best = Math.Max(best, Beat(x, _turnsPerSec * (1 + Detector.Drift * i / steps) * Detector.Fine));
+                r.Swing[b] = best / Math.Pow(10, r.Level[b] / 10);
+            }
+            return r;
+        }
+
+        private static double Median(IEnumerable<double> a) => Detector.Part(Detector.Sorted(a), .5);
+
+        private static double Beat(double[] x, double turnsPerFrame)
+        {
+            var bins = Enumerable.Range(0, Detector.Bins).Select(_ => new List<double>()).ToArray();
+            for (int i = 0; i < x.Length; i++) bins[(int)(i * turnsPerFrame % 1 * Detector.Bins)].Add(x[i]);
+            // На некоторых оборотах в часть оборота не попадает ни одного кадра, поэтому считаются только остальные и без среднего.
+            var got = Enumerable.Range(0, bins.Length).Where(j => bins[j].Count > 0).Select(j => (Turn: 2 * Math.PI * j / bins.Length, Mid: Median(bins[j]))).ToArray();
+            double mean = got.Average(g => g.Mid), re = got.Sum(g => (g.Mid - mean) * Math.Cos(g.Turn)), im = got.Sum(g => (g.Mid - mean) * Math.Sin(g.Turn));
+            return 2 * Math.Sqrt(re * re + im * im) / got.Length;
+        }
+    }
+
+    /// <summary>Обычный шум этого насоса, пока зазор заведомо есть.</summary>
+    public sealed class Usual
+    {
+        public readonly double[] Mid, Rise, Swing;
+        public readonly bool Swings;           // шум и без того меняется раз в оборот: возможно, колесо уже задевает
+        public bool Hot;                       // датчик перегружен
+
+        public Usual(IReadOnlyList<Track.Result> list)
+        {
+            int n = list[0].Level.Length; Mid = new double[n]; Rise = new double[n]; Swing = new double[n];
+            for (int b = 0; b < n; b++)
+            {
+                int k = b; Mid[b] = list.Average(r => r.Level[k]);
+                Rise[b] = Math.Max(1.5, list.Max(r => Math.Abs(r.Level[k] - Mid[k])) + 1);
+                var s = Detector.Sorted(list.Select(r => r.Swing[k]));
+                Swing[b] = Math.Max(Math.Max(Detector.Part(s, .95) * 1.2, s[^1] + .04), .08);
+                if (Detector.Part(s, .5) > .3) Swings = true;
+            }
+        }
+    }
+
+    public sealed class Running
+    {
+        private readonly Usual _bg; private readonly Track _track;
+        private int _row, _loud; private double _touchAt = -1e9;
+
+        public int Frames { get; private set; }
+        public int Touches { get; private set; }
+        public double Over { get; private set; }     // дБ над порогом
+        public Heard? State { get; private set; }    // null, пока не набралось окно
+
+        public Running(Usual bg, Track track) { _bg = bg; _track = track; _track.Reset(); }
+
+        /// <summary>Часть отсчётов потеряна.</summary>
+        public void Gap() { _track.Reset(); _row = _loud = 0; }
+
+        /// <summary>true, когда есть новый результат.</summary>
+        public bool Push(double[] l)
+        {
+            double t = Frames++ * Detector.Fine; var r = _track.Push(l); if (r == null) return false;
+            double up = -1e9, above = -1e9, beat = -1e9;
+            for (int b = 0; b < r.Level.Length; b++)
+            {
+                above = Math.Max(above, r.Level[b] - _bg.Mid[b]); up = Math.Max(up, r.Level[b] - _bg.Mid[b] - _bg.Rise[b]);
+                beat = Math.Max(beat, 20 * Math.Log10(r.Swing[b] / _bg.Swing[b]));
+            }
+            Over = Math.Max(beat, up - 6);           // колесо трётся по всему кругу: биения нет, но шум вырос намного
+            _row = Over > 0 && !r.Fell ? _row + 1 : 0; _loud = up > 0 ? _loud + 1 : 0;
+            if (_row >= Detector.Sure) { if (t - _touchAt > Detector.HoldRunning) Touches++; _touchAt = t; }
+            State = t - _touchAt < Detector.HoldRunning ? Heard.Touch : _loud >= Detector.Sure ? Heard.Louder : above < -4 ? Heard.Quieter : Heard.Clean;
+            return true;
         }
     }
 }

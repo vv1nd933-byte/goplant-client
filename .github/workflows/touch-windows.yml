@@ -21,7 +21,7 @@ jobs:
         shell: powershell
         run: |
           $p = Start-Process publish\Kasanie.exe -ArgumentList --demo -PassThru
-          Start-Sleep 25
+          Start-Sleep 68 # 40 s of the background, then the contact from the 14th to the 34th second
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
@@ -32,5 +32,5 @@ jobs:
           $p.Refresh()
           if ($p.HasExited) { throw "exited with $($p.ExitCode)" }
           "title: $($p.MainWindowTitle)"
-          if ($p.MainWindowTitle -notlike '*1.0') { throw 'another window is shown' }
+          if ($p.MainWindowTitle -notlike '*1.1') { throw 'another window is shown' }
           Stop-Process $p

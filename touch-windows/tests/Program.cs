@@ -13,7 +13,7 @@ internal static class Program
     private static async Task<int> Main(string[] a)
     {
         if (a.Length > 0) { States(a[0], int.Parse(a[1])); return 0; }
-        await Flow(); Console.WriteLine("OK"); return 0;
+        Noises(); await Task.WhenAll(Flow(), RunFlow()); Console.WriteLine("OK"); return 0;
     }
 
     // Для compare.js: файл int16, три оси подряд; первые 5 с тишина, следующие 20 с вращение, дальше контроль.
@@ -35,6 +35,67 @@ internal static class Program
     {
         var end = DateTime.UtcNow.AddSeconds(sec);
         while (!f()) { Is(DateTime.UtcNow < end, what); await Task.Delay(20); }
+    }
+
+    // Придуманный шум работающего насоса. from: когда началось касание, duty: часть оборота, db: насколько громче,
+    // err: ошибка введённых оборотов, own: своё биение насоса, drift: дБ, stop: насос остановлен.
+    private static (Heard[] States, double Delay) Pump(double rpm, double sec, double from = 1e9, double duty = 0, double db = 0, double err = 0, double own = .1, double drift = 0, bool knock = false, double stop = 1e9)
+    {
+        const int rate = 24000, n = 240; var rnd = new Random(1); double R() => rnd.NextDouble() * 2 - 1;
+        var levels = new Levels(rate, .00046, Detector.Fine); var track = new Track(rpm * (1 + err)); var first = new List<Track.Result>(); Running run = null;
+        var states = new List<Heard>(); double hit = double.NaN, now = 0;
+        for (int i = 0; i < sec * 100; i++)
+        {
+            var c = new[] { new short[n], new short[n], new short[n] }; now = i * .01;
+            for (int j = 0; j < n; j++)
+            {
+                double t = now + j / (double)rate, turn = t * rpm / 60 % 1, swell = Math.Pow(10, drift * Math.Sin(t / 9) / 20);
+                double a = 400 * (t > stop ? .03 : 1) * (1 + own * Math.Sin(2 * Math.PI * turn)) * swell, more = t > from && turn < duty ? a * Math.Sqrt(Math.Pow(10, db / 10) - 1) : 0;
+                double k = knock && t > 44 && t % .8 < .05 ? 8000 * Math.Exp(-(t % .8) / .01) * R() : 0;
+                foreach (var x in c) x[j] = (short)(R() * a + R() * more + k);
+            }
+            levels.Push(c, l =>
+            {
+                if (run == null) { var r = track.Push(l); if (r != null) first.Add(r); if (now >= 40) run = new Running(new Usual(first), track); }
+                else if (run.Push(l)) { states.Add(run.State.Value); if (run.State == Heard.Touch && double.IsNaN(hit)) hit = now - from; }
+            });
+        }
+        return (states.Distinct().OrderBy(x => x).ToArray(), hit);
+    }
+
+    private static void Noises()
+    {
+        void Only(string what, (Heard[] States, double) r, params Heard[] want) => Is(r.States.SequenceEqual(want), what + ": " + string.Join(",", r.States));
+        void Touch(string what, (Heard[], double Delay) r) { Is(r.Delay > 0 && r.Delay < 6, $"касание {what}: {r.Delay}"); Console.WriteLine($"касание на ходу, {what}: через {r.Delay:0.0} с"); }
+        Parallel.Invoke(
+            () => Only("ровный шум, 250", Pump(250, 90), Heard.Clean), () => Only("ровный шум, 1000", Pump(1000, 90), Heard.Clean),
+            () => Only("шум плывёт", Pump(450, 120, drift: 1), Heard.Clean), () => Only("стуки", Pump(450, 90, knock: true), Heard.Clean),
+            () => Only("своё биение", Pump(450, 90, own: .3), Heard.Clean), () => Only("расход", Pump(450, 62, 50, 1, 3), Heard.Clean, Heard.Louder),
+            () => Only("остановка", Pump(450, 62, stop: 50), Heard.Clean, Heard.Quieter),
+            () => Touch("250 об/мин, 0,2 оборота, 3 дБ", Pump(250, 60, 50, .2, 3)), () => Touch("250 об/мин, 0,1 оборота, 4 дБ", Pump(250, 60, 50, .1, 4)),
+            () => Touch("450 об/мин, 0,2 оборота, 2 дБ, обороты введены с ошибкой 2 %", Pump(450, 60, 50, .2, 2, .02)), () => Touch("450 об/мин, 0,4 оборота, 1,5 дБ", Pump(450, 60, 50, .4, 1.5)),
+            () => Touch("450 об/мин, 0,2 оборота, 3 дБ, со стуками", Pump(450, 60, 50, .2, 3, knock: true)), () => Touch("450 об/мин, 0,2 оборота, 3 дБ, со своим биением", Pump(450, 60, 50, .2, 3, own: .3)),
+            () => Touch("1000 об/мин, 0,2 оборота, 3 дБ", Pump(1000, 60, 50, .2, 3, -.02)), () => Touch("весь круг, 9 дБ", Pump(450, 60, 50, 1, 9)));
+    }
+
+    private static async Task RunFlow()
+    {
+        using var emu = new Emulator { Now = Emulator.Sound.Run }; using var link = new Link("127.0.0.1", emu.Port);
+        await link.Open(); var s = new Session(link.Rate, .00046, false);
+        link.Samples += s.Push; link.Gap += s.Lose; link.Start();
+        s.Setup(true, 0); s.Next(); Is(s.Stage == Stage.Off && s.View().Title == "Обороты?", "без оборотов");
+        s.Setup(true, 450); s.Next(); Is(s.View().Title == "Запоминаю шум", "замер на ходу");
+        await Until(() => s.State == Heard.Clean, 48, "фон на ходу"); emu.Knock(); await Task.Delay(2500); Is(s.State == Heard.Clean, "стук на ходу: " + s.State);
+        emu.Now = Emulator.Sound.RunRub; var t0 = DateTime.UtcNow; await Until(() => s.State == Heard.Touch, 6, "касание на ходу");
+        Console.WriteLine($"касание на ходу через {(DateTime.UtcNow - t0).TotalSeconds:0.0} с");
+        s.Next(); await Task.Delay(6500); s.Next(); Is(s.View().Title == "ЗАДЕВАЕТ", "проверка с касанием на ходу");
+        emu.Now = Emulator.Sound.Run; await Task.Delay(300); s.Next(); s.Next(); await Task.Delay(8000); s.Next(); Is(s.View().Text.StartsWith("Слишком коротко"), "короткая проверка на ходу");
+        s.Next(); s.Next(); await Task.Delay(19800); s.Next(); Is(s.View().Title == "ЧИСТО", "чистая проверка на ходу: " + s.View());
+        emu.Now = Emulator.Sound.RunLoud; s.Next(); s.Next(); await Task.Delay(19800); s.Next(); Is(s.View().Text.StartsWith("Шум не такой"), "проверка при другом шуме: " + s.View());
+        emu.Now = Emulator.Sound.Quiet; s.Next(); await Until(() => s.State == Heard.Quieter, 7, "насос остановлен");
+        var m = new MemoryStream(); s.Save(m); using var zip = new ZipArchive(m); using var info = new StreamReader(zip.GetEntry("info.csv").Open());
+        Is(info.ReadToEnd().Contains("Порог биения"), "info.csv на ходу");
+        s.Setup(false, 450); Is(s.Stage == Stage.Off && s.State == null, "смена режима"); s.Next(); Is(s.Stage == Stage.Quiet, "после смены режима");
     }
 
     private static async Task Flow()
