@@ -154,7 +154,7 @@ namespace Kasanie
         private void Remember()
         {
             _settings["rpm"] = _rpm.Text; _settings["gap"] = _gap.Text; _settings["pitch"] = _pitch.Text; _settings["hand"] = _hand.Checked ? "1" : "0";
-            for (int i = 0; i < Reference.Count; i++) { _settings.Number("yellow" + i, (double)_yellow[i].Value); _settings.Number("red" + i, (double)_red[i].Value); _settings.Number("scale" + i, _charts[i].Manual); }
+            for (int i = 0; i < Reference.Count; i++) { _settings.Put("yellow" + i, (double)_yellow[i].Value); _settings.Put("red" + i, (double)_red[i].Value); _settings.Put("scale" + i, _charts[i].Manual); }
             _settings.Save();
         }
 

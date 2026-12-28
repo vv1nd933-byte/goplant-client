@@ -19,7 +19,7 @@ namespace Kasanie
 
         public string this[string name] { get => _all.TryGetValue(name, out var v) ? v : ""; set => _all[name] = value; }
         public double Number(string name, double otherwise) => double.TryParse(this[name], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : otherwise;
-        public void Number(string name, double? value) => this[name] = value?.ToString(CultureInfo.InvariantCulture) ?? "";
+        public void Put(string name, double value) => this[name] = value.ToString(CultureInfo.InvariantCulture);
 
         public void Save()
         {
