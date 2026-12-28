@@ -263,7 +263,7 @@ function next(){unlock();({off:learn,hand(){turning=[];stage='turn';levels.reset
 // ---------------- screen
 function view(){
  if(!conn||!conn.ready)return['', 'Нет датчика',note||'Подключите датчик или включите демо.'];
- if(conn.wait)return['warn','Нет данных','Wi-Fi не успевает, догоняю. Не подавайте узел.'];
+ if(conn.wait||stage!=='off'&&Date.now()-conn.seen>700)return['warn','Нет данных','Сигнал задержался. Не подавайте узел.'];
  if(stage==='off')return['','Готов','Зазор заведомо есть, вал стоит, рядом никто не стучит. Нажмите кнопку.'];
  if(stage==='quiet')return['','Тишина','Не трогайте насос. Осталось '+Math.ceil(QUIET_SEC-quiet.length*FRAME)+' с.'];
  if(stage==='hand')return['','Крутите вал','Крутите рукой ровно, как при регулировке, и нажмите кнопку.'];

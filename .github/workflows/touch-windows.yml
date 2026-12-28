@@ -1,0 +1,36 @@
+name: Contact sensor on Windows
+on:
+  push:
+    paths: ['touch-windows/**', touch-android/assets/index.html, .github/workflows/touch-windows.yml]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet build touch-windows/tests -c Release -o check
+      - run: node touch-windows/tests/compare.js check/Check.dll
+      - run: dotnet check/Check.dll
+      - run: dotnet publish touch-windows/src/App/App.csproj -c Release -o publish
+      - name: Start the program itself
+        shell: powershell
+        run: |
+          $p = Start-Process publish\Kasanie.exe -ArgumentList --demo -PassThru
+          Start-Sleep 25
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+          $m = New-Object System.IO.MemoryStream
+          $i.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+          "SHOT window $([Convert]::ToBase64String($m.ToArray()))"
+          $p.Refresh()
+          if ($p.HasExited) { throw "exited with $($p.ExitCode)" }
+          "title: $($p.MainWindowTitle)"
+          if ($p.MainWindowTitle -notlike '*1.0') { throw 'another window is shown' }
+          Stop-Process $p

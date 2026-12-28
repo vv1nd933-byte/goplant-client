@@ -27,7 +27,7 @@ const {spawn,execFileSync}=require('child_process');
  await go();await pg.waitForTimeout(11000);await go();await state('ЧИСТО');await shot('good');await go();
  await set('quiet');await state('Вал стоит');await go();await pg.waitForTimeout(10500);await go();await state('НЕ ЗАСЧИТАНО.*стоял');await go();
  // a late signal is dropped, not shown as the present one
- await set('turn');await state('Чисто');await set('stall');await has('info','отставал: 1 раз');await state('Чисто');
+ await set('turn');await state('Чисто');await set('stall');await state('Нет данных',1450);await has('info','отставал: 1 раз');await state('Чисто');
  await pg.fill('#gap','1');await pg.fill('#pitch','3');await has('turns','0,33 оборота, это 2,0 грани');
  await pg.fill('#name','427/1');await pg.click('#share');const got=await shared,dir=fs.mkdtempSync(path.join(os.tmpdir(),'touch-')),zip=path.join(dir,'a.zip');
  assert.match(got.name,/^Kasanie_427_1_.*\.zip$/);fs.writeFileSync(zip,Buffer.concat(got.parts.map(p=>Buffer.from(p,'base64'))));execFileSync('unzip',['-q',zip,'-d',dir]);
