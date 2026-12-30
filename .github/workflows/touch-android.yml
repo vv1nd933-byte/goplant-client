@@ -25,7 +25,7 @@ jobs:
           script: bash touch-android/test/device.sh
       - name: Screens as text, for reviewers without access to artifacts
         if: always()
-        run: sudo apt-get install -yq imagemagick >/dev/null; for f in [1-4]-*.png last.png; do convert "$f" -resize 300x -quality 60 s.jpg; echo "SHOT $f $(base64 -w0 s.jpg)"; done
+        run: sudo apt-get install -yq imagemagick >/dev/null; for f in [1-5]-*.png last.png; do convert "$f" -resize 300x -quality 60 s.jpg; echo "SHOT $f $(base64 -w0 s.jpg)"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -56,6 +56,8 @@ ol{margin:8px 0 0;padding-left:22px}li{margin:6px 0}summary{font:600 18px/1.3 sy
  <div class="cmp"><div><label for="list">Сравнивать с</label><select id="list"></select></div><button id="remove" class="sec">Удалить</button></div>
  <table style="margin-top:10px"><thead><tr><th></th><th>До</th><th>Сейчас</th><th>Рост</th></tr></thead><tbody id="rows"></tbody></table>
  <div class="cap" id="axes"></div>
+ <div class="row" style="margin-top:12px"><button id="after" class="sec" disabled>Записать «после»</button><button id="pair" disabled></button></div>
+ <div class="cap" id="pairMsg" role="status"></div>
 </section>
 
 <section id="charts"></section>
@@ -83,6 +85,7 @@ ol{margin:8px 0 0;padding-left:22px}li{margin:6px 0}summary{font:600 18px/1.3 sy
   <li>Нажмите «Подключить датчик» и выберите сеть EIWISER, когда телефон её предложит.</li>
   <li>Спектр появится через пару секунд, а через 5 секунд успокоится: тогда он считается по целым 4 секундам сигнала.</li>
   <li>«Записать «до»» запоминает спектры, огибающую и уровень в этот момент. Записей может быть много, они остаются после закрытия.</li>
+  <li>После работы нажмите «Записать «после»»: запись ляжет в пару к выбранному «до». «Отправить» шлёт оба сигнала, до 10 секунд каждый, двумя файлами .anl. Датчик для отправки уже не нужен.</li>
   <li>Дальше всё сравнивается с выбранной записью. На графиках серая линия «до», синяя сейчас, жёлтая и красная: границы.</li>
   <li>Сравнивайте при тех же оборотах, расходе и плотности и не переставляйте датчик.</li>
   <li>Ползунок под графиком меняет масштаб, «Авто» возвращает его к сигналу. Коснитесь графика, чтобы увидеть значение.</li>
@@ -158,7 +161,7 @@ const $=id=>document.getElementById(id),say=(id,t)=>{if($(id).textContent!==t)$(
 const get=(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}};
 const set=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}};
 const p2=n=>String(n).padStart(2,'0'),num=(v,d=1)=>v.toFixed(d).replace('.',','),val=v=>num(v,v>=100?0:v>=10?1:v>=.1?2:v>=.01?3:4);
-const app=window.BumpNative,KEEP_SEC=60,TREND=480,LAG_MS=3000,SILENT_MS=8000,FLOW_MS=3000,LOUD=['Спектр, мм/с','Огибающая','Спектр огибающей','Общий уровень, мм/с'],ORDER=[3,0,1,2];
+const app=window.BumpNative,KEEP_SEC=60,PAIR_SEC=10,TREND=480,LAG_MS=3000,SILENT_MS=8000,FLOW_MS=3000,LOUD=['Спектр, мм/с','Огибающая','Спектр огибающей','Общий уровень, мм/с'],ORDER=[3,0,1,2];
 
 let conn=null;       // {demo,ready,version,serial,battery,cal,rate,buf,lost,...}
 let live=null,now=null,trend=[],record=null,note='',shown=null;
@@ -187,7 +190,7 @@ function disconnect(text){const c=conn;if(!c)return;
 function ready(){const c=conn;clearTimeout(c.timer);
  if(c.lost){c.lost=false;c.tries=0;event('связь восстановлена');stream();draw();return}
  if(c.ready)return;c.ready=true;c.rate=c.version>=3?24000:48000;note=''; // 24 kHz halves the traffic: Wi-Fi often cannot carry 48
- live=new Analyzer(c.rate,c.cal/100);now=null;trend=[];record={parts:[],len:0,rate:c.rate,demo:c.demo};trigger=new Trigger();zone=0;c.watch=setInterval(watch,100);stream();draw()}
+ live=new Analyzer(c.rate,c.cal/100);now=null;trend=[];record={parts:[],len:0,fresh:0,rate:c.rate,demo:c.demo};trigger=new Trigger();zone=0;c.watch=setInterval(watch,100);stream();draw()}
 function stream(){const c=conn;c.t0=0;c.n=0;c.base=0;c.last=performance.now();if(c.demo)play();else if(c.version>=3)send(5,2,1,0);else if(c.version===2)send(1,0,0,0);else send(1)}
 const halt=()=>conn.version>=2?send(2,0,0,0):send(2);
 // The sensor keeps the signal while Wi-Fi hangs and then sends it faster, so a lag usually goes away by itself.
@@ -201,7 +204,7 @@ function watch(){const c=conn;if(!c||c.demo)return;const t=performance.now();if(
 // The lag does not go away: start anew, the sensor drops its queue.
 function restart(){const c=conn;halt();c.wait=true;lose('сигнал отставал, приём заново');const from=c.last=performance.now();
  const look=()=>{if(conn!==c||c.lost)return;const t=performance.now();if(t-c.last>300||t-from>15000){c.wait=false;stream()}else setTimeout(look,40)};look()}
-function lose(text){live.reset();event(text)}
+function lose(text){live.reset();record.fresh=0;event(text)}
 // The connection is lost: try until it comes back or the person gives up.
 function repair(why){const c=conn;if(!c||c.lost)return;c.lost=true;c.wait=false;c.tries=0;lose('связь пропала: '+why);c.doing='Подключаюсь снова…';again(300);draw()}
 function again(ms){const c=conn;clearTimeout(c.timer);clearInterval(c.pull);clearTimeout(c.retry);c.version=0;c.buf=new Uint8Array(0);
@@ -246,18 +249,38 @@ function samples(p){
  const n=p.length/8,v=new DataView(p.buffer,p.byteOffset,p.length),c=[0,1,2,3].map(()=>new Int16Array(n));
  for(let i=0;i<n;i++){c[1][i]=v.getInt16(i*4,true);c[0][i]=v.getInt16(i*4+2,true);c[3][i]=v.getInt16(p.length/2+i*4,true);c[2][i]=v.getInt16(p.length/2+i*4+2,true)}
  clock(n,gap);heard(c)}
-function heard(c){const r=record;r.parts.push(c);r.len+=c[0].length;r.end=Date.now();r.cal=conn.cal;while(r.len-r.parts[0][0].length>=KEEP_SEC*r.rate)r.len-=r.parts.shift()[0].length;
+function heard(c){const r=record;r.parts.push(c);r.len+=c[0].length;r.fresh+=c[0].length;r.end=Date.now();r.cal=conn.cal;while(r.len-r.parts[0][0].length>=KEEP_SEC*r.rate)r.len-=r.parts.shift()[0].length;
  live.push(c,s=>{now=s;trend.push(s.rms);if(trend.length>TREND)trend.shift();check()})}
 
 // ---------------- recorded "before" and the comparison
 const title=b=>(b.name?b.name+', ':'')+day(b.at)+', '+num(b.s.rms)+' мм/с';
 const day=t=>{const d=new Date(t);return p2(d.getDate())+'.'+p2(d.getMonth()+1)+'.'+d.getFullYear()+' '+[d.getHours(),d.getMinutes(),d.getSeconds()].map(p2).join(':')};
 const short=a=>Array.from(a,v=>+v.toPrecision(4));
-function remember(){if(!now)return;unlock();
- const b={at:Date.now(),name:$('name').value.trim(),s:{velocity:short(now.velocity),envelopeLines:short(now.envelopeLines),envelopePeak:now.envelopePeak,rms:now.rms,axes:now.axes}};list.unshift(b);
+function remember(){if(!steady())return;unlock();
+ const b={at:Date.now(),sec:0,name:$('name').value.trim(),s:{velocity:short(now.velocity),envelopeLines:short(now.envelopeLines),envelopePeak:now.envelopePeak,rms:now.rms,axes:now.axes}};list.unshift(b);b.sec=keep(b,'do');
  if(list===saved&&!set('vm_before',saved))say('msg','«До» не поместилось в память телефона. Удалите старые записи, эта останется до закрытия приложения.');
  beep(1200,.25,.2);event('записано «до»');choose(b)}
-function choose(b){before=b;ref=b&&reference(b.s);trigger=new Trigger();zone=0;shown=null;
+// The signal itself, for AnlViewer. It is too big for localStorage; the demo keeps it only in memory.
+const steady=()=>!!(conn&&conn.ready&&!conn.lost&&now&&record.fresh>=1.6*record.rate); // the spectra on the screen are of this signal
+const demoSignals=new Map();
+const store=(mode,f)=>new Promise((ok,no)=>{const o=indexedDB.open('vibro',1);o.onupgradeneeded=()=>o.result.createObjectStore('signals');o.onerror=()=>no(o.error);
+ o.onsuccess=()=>{const db=o.result,t=db.transaction('signals',mode),q=f(t.objectStore('signals'));t.oncomplete=()=>{db.close();ok(q.result)};t.onabort=()=>{db.close();no(t.error)}}});
+// Keeps up to 10 s before this moment without a break in them; returns how many seconds.
+function keep(b,which){const r=record,parts=[];let len=0;for(let i=r.parts.length-1;i>=0&&len<PAIR_SEC*r.rate&&len+r.parts[i][0].length<=r.fresh;i--){parts.unshift(r.parts[i]);len+=r.parts[i][0].length}
+ const s={rate:r.rate,cal:r.cal,at:r.end-len/r.rate*1000,data:joined({parts,len})},key=b.at+which;
+ if(list!==saved)demoSignals.set(key,s);else store('readwrite',o=>o.put(s,key)).catch(()=>{if(which==='do')b.sec=0;else delete b.after;set('vm_before',saved);say('msg','Сигнал не поместился в память телефона, отправить его не получится. Удалите старые записи.');draw()});
+ return len/r.rate}
+function finish(){if(!before||!steady())return;unlock();before.after={at:Date.now(),rms:now.rms,sec:0};before.after.sec=keep(before,'posle');if(list===saved)set('vm_before',saved);beep(1200,.25,.2);event('записано «после»');draw()}
+async function sendPair(){const b=before,demo=list!==saved;if(sharing||!b)return;sharing=true;draw();say('pairMsg','Собираю файлы…');let bad='';
+ try{const files=[],name=(b.name||'Vibro').replace(/[\\/:*?"<>|\x00-\x1f]+/g,'_');
+  for(const w of['do','posle'])if(w==='do'?b.sec:b.after){const s=demo?demoSignals.get(b.at+w):await store('readonly',o=>o.get(b.at+w));if(!s)throw new Error('сигнала нет в памяти телефона');files.push(new File([anl(s,s.data)],(demo?'DEMO ':'')+name+' '+w+' '+stamp(s.at)+'.anl'))}
+  await hand(files,'share')}catch(e){bad='Не удалось собрать файлы: '+e.message}
+ sharing=false;pairError=bad;draw()}
+let pairError='';
+function pairText(){const b=before,a=b&&b.after,sec=v=>num(v)+' с';if(sharing)return;$('pair').textContent=a&&b.sec?'Отправить «до» и «после»':a?'Отправить «после»':'Отправить «до»';$('pair').disabled=!b||!(b.sec||a);
+ $('after').textContent=a?'Записать «после» заново':'Записать «после»';$('after').disabled=!b||!steady();
+ say('pairMsg',pairError||(!b?'Файлы .anl с сигналом «до» и «после» для AnlViewer.':'Сигнал «до»: '+(b.sec?sec(b.sec):'не сохранён')+'. «После»: '+(a?day(a.at)+', '+num(a.rms)+' мм/с, '+sec(a.sec):'ещё не записано')+'.'))}
+function choose(b){pairError='';before=b;ref=b&&reference(b.s);trigger=new Trigger();zone=0;shown=null;
  const l=$('list');l.textContent='';[null,...list].forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x?title(x):'ни с чем';l.append(o)});l.value=b?list.indexOf(b)+1:0;check();draw()}
 function check(){if(!ref||!now||!conn)return;const was=zone;trigger.push(compare(ref,now),...limits);zone=trigger.zone;
  if(zone>was)event((zone===2?'красная зона: ':'жёлтая зона: ')+describe());else if(!zone&&was)event('вернулось в норму')}
@@ -322,7 +345,7 @@ function view(){const c=conn;
  return[['good','warn','crit'][zone],t,'До было '+val(before.s.rms)+' мм/с, сейчас ×'+num(trigger.now[3][0],2)+'. '+(zone?describe()+'.':'Выше границ ничего нет.')]}
 function draw(){const c=conn;
  $('conn').textContent=c&&!c.demo?'Отключить':'Подключить датчик';$('conn').disabled=!!(c&&c.demo);$('demo').textContent=c&&c.demo?'Закончить демо':'Демо';$('demo').disabled=!!(c&&!c.demo);
- const ok=!!(c&&now&&c.ready);$('go').disabled=!ok;say('go',!c?'Сначала подключите датчик':ok?'Записать «до»':'Жду первый спектр');
+ const ok=steady();pairText();$('go').disabled=!ok;say('go',!c?'Сначала подключите датчик':ok?'Записать «до»':'Жду первый спектр');
  $('remove').disabled=!before;$('share').disabled=$('save').disabled=sharing||!(record&&record.len);say('mute',sound?'Звук при росте: включён':'Звук при росте: выключен')}
 function about(){const c=conn;let t='Включите датчик и Wi-Fi на телефоне. Телефон сам предложит сеть EIWISER.';
  if(c&&c.demo)t='Демо: «до» записано само, через 12 с вибрация растёт.';
@@ -362,18 +385,21 @@ async function archive(){const z=new Zip(),r=record,pre=r.demo?'DEMO ':'',row=a=
  if(s)await text('spektr.csv',[['Спектр скорости, Гц','Сейчас, мм/с СКЗ','До, мм/с СКЗ','','Спектр огибающей, Гц','Сейчас, g СКЗ','До, g СКЗ'],...Array.from(s.velocity,(v,i)=>[num(i*LINE,2),num(v,5),w?num(w.velocity[i],5):'',...i<s.envelopeLines.length?['',num(i*ENV_LINE,2),num(s.envelopeLines[i],5),w?num(w.envelopeLines[i],5):'']:[]])]);
  const name=$('name').value.trim().replace(/[\\/:*?"<>|\x00-\x1f]+/g,'_');
  return new File([z.end()],pre.trim()+'Vibro_'+(name?name+'_':'')+stamp(Date.now()).replace(' ','_')+'.zip',{type:'application/zip'})}
+// Gives the files to the phone: the first one starts a new sending, fileEnd() opens the system window.
+async function hand(files,how){const size=786432,full=()=>{throw new Error('нет места в памяти телефона')};
+ for(const[i,f]of files.entries()){
+  if(!app){const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);continue}
+  if(!(i?app.fileNext(f.name):app.fileBegin(f.name)))full();
+  for(let at=0;at<f.size;at+=size)if(!app.filePart(b64(new Uint8Array(await f.slice(at,at+size).arrayBuffer()))))full()}
+ if(app)app.fileEnd(how)}
 async function deliver(how){if(sharing||!record)return;sharing=true;draw();say('msg','Собираю запись…');
- try{const f=await archive(),size=786432;
-  if(app){if(!app.fileBegin(f.name))throw new Error('нет места в памяти телефона');
-   for(let at=0;at<f.size;at+=size)if(!app.filePart(b64(new Uint8Array(await f.slice(at,at+size).arrayBuffer()))))throw new Error('нет места в памяти телефона');
-   say('msg','Запись готова: '+f.name);app.fileEnd(how)}
-  else{const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);say('msg','Запись готова: '+f.name)}
+ try{const f=await archive();await hand([f],how);say('msg','Запись готова: '+f.name)
  }catch(e){say('msg','Не удалось собрать запись: '+e.message)}
  sharing=false;draw()}
 
 // ---------------- demo: made-up vibration of a pump at 450 rpm, 3 mm/s at the speed of the shaft and 2 mm/s at its fifth harmonic
 function demoMode(){if(conn){disconnect('');return}
- unlock();conn={demo:true,version:3,cal:.046};list=[];choose(null);ready()}
+ unlock();conn={demo:true,version:3,cal:.046};list=[];demoSignals.clear();choose(null);ready()}
 function play(){let t=0,from=0;clearInterval(conn.play);conn.play=setInterval(()=>{if(!conn)return;conn.last=performance.now();const n=2400,c=[0,1,2,3].map(()=>new Int16Array(n));
  if(!from&&trend.length>12){from=t;remember()}const worse=from&&(t-from)%36>12,a=worse?700:400,k=worse?2.5:1,f=2*Math.PI*7.5;
  for(let i=0;i<n;i++){const s=t+i/24000,hum=(k*Math.sin(f*s)+10/3*Math.sin(5*f*s))*44.3;for(let j=0;j<4;j++)c[j][i]=(Math.random()*2-1)*a+(j===1?hum:0)}
@@ -383,8 +409,9 @@ function play(){let t=0,from=0;clearInterval(conn.play);conn.play=setInterval(()
 $('conn').onclick=connect;$('demo').onclick=demoMode;$('go').onclick=remember;$('list').onchange=()=>{calm();choose(list[$('list').value-1]||null)};
 let sure=0;const calm=()=>{clearTimeout(sure);sure=0;$('remove').textContent='Удалить'};
 $('remove').onclick=()=>{if(!before)return;if(!sure){$('remove').textContent='Точно удалить?';sure=setTimeout(calm,4000);return} // a system dialog would stop the reception
- calm();list.splice(list.indexOf(before),1);if(list===saved)set('vm_before',saved);choose(null)};
+ calm();const b=before;for(const w of['do','posle'])if(list!==saved)demoSignals.delete(b.at+w);else store('readwrite',o=>o.delete(b.at+w)).catch(()=>{});list.splice(list.indexOf(before),1);if(list===saved)set('vm_before',saved);choose(null)};
 $('mute').onclick=()=>{unlock();sound=!sound;set('vm_sound',sound);draw()};
+$('after').onclick=finish;$('pair').onclick=sendPair;
 $('share').onclick=()=>deliver('share');$('save').onclick=()=>deliver('save');
 for(const k of['name','rpm']){$(k).value=get('vm_'+k,'');$(k).oninput=()=>{set('vm_'+k,$(k).value);shown=null}}
 ORDER.forEach(i=>{const s=document.createElement('span');s.textContent=LOUD[i];const two=[0,1].map(k=>{const e=Object.assign(document.createElement('input'),{inputMode:'decimal',value:num(limits[k][i])});e.setAttribute('aria-label',(k?'Красная: ':'Жёлтая: ')+LOUD[i]);return e});

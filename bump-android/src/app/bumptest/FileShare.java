@@ -12,7 +12,7 @@ import android.provider.OpenableColumns;
 import java.io.File;
 import java.io.FileNotFoundException;
 
-/** Gives other apps read access to the one archive being shared. */
+/** Gives other apps read access to the files being shared. */
 public final class FileShare extends ContentProvider {
     static File dir(Context context) {
         return new File(context.getCacheDir(), "share");
@@ -20,6 +20,10 @@ public final class FileShare extends ContentProvider {
 
     static Uri uri(Context context, File file) {
         return new Uri.Builder().scheme("content").authority(context.getPackageName() + ".files").appendPath(file.getName()).build();
+    }
+
+    static String type(String name) {
+        return name != null && name.endsWith(".zip") ? "application/zip" : "application/octet-stream";
     }
 
     private File file(Uri uri) throws FileNotFoundException {
@@ -56,7 +60,7 @@ public final class FileShare extends ContentProvider {
     }
 
     @Override public String getType(Uri uri) {
-        return "application/zip";
+        return type(uri.getLastPathSegment());
     }
 
     @Override public Uri insert(Uri uri, ContentValues values) {
