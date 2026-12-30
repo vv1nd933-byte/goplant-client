@@ -13,7 +13,9 @@ adb shell iptables -t nat -A OUTPUT -p tcp -d 192.168.4.1 --dport 11050 -j DNAT 
 # otherwise the answer could come through the mobile network while Wi-Fi has no address yet.
 adb shell svc data disable
 hello=
-for i in $(seq 40); do
+for i in $(seq 60); do
+  # Sometimes the emulator's Wi-Fi does not come up at all until it is switched off and on.
+  if [ $((i % 15)) = 0 ]; then adb shell svc wifi disable; sleep 2; adb shell svc wifi enable; fi
   if adb shell dumpsys connectivity | grep 'WIFI CONNECTED' > /dev/null; then
     hello=$(adb shell 'sleep 1 | nc -w 3 192.168.4.1 11050 | xxd -p' || true)
     [ "$hello" = 05 ] && break
