@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup Condition="'$(Folder)' == 'true'"><IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract></PropertyGroup>
+  <!-- dotnet publish -p:Folder=true: exe меньше 25 МБ и несколько библиотек рядом. Так новую версию можно положить прямо в папку
+       на компьютере, где один файл не может быть больше. WPF программе не нужен, самые большие библиотеки лежат отдельно. -->
+  <Target Name="DropWpf" AfterTargets="ResolveRuntimePackAssets" Condition="'$(Folder)' == 'true'">
+    <ItemGroup>
+      <RuntimePackAsset Remove="@(RuntimePackAsset)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(RuntimePackAsset.Filename)', '^(Presentation|ReachFramework|UIAutomation|WindowsBase|WindowsFormsIntegration|DirectWriteForwarder|PenImc|wpfgfx|D3DCompiler|System\.Xaml|System\.Printing|System\.Windows\.(Controls|Input|Presentation))'))" />
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ReferenceCopyLocalPaths.Filename)', '^(Presentation|ReachFramework|UIAutomation|WindowsBase|WindowsFormsIntegration|DirectWriteForwarder|PenImc|wpfgfx|D3DCompiler|System\.Xaml|System\.Printing|System\.Windows\.(Controls|Input|Presentation))'))" />
+    </ItemGroup>
+  </Target>
+  <Target Name="KeepLargeOutside" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(Folder)' == 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Filename)', '^(System\.Windows\.Forms|System\.Windows\.Forms\.(Design|Primitives)|System\.Private\.(Xml|DataContractSerialization)|System\.Data\.Common|System\.Linq\.Expressions|Microsoft\.VisualBasic\.Core|System\.DirectoryServices|System\.Security\.Cryptography|System\.Net\.Http|System\.Drawing\.Common|Microsoft\.CSharp|System\.Text\.Json|System\.Collections\.Immutable|System\.Reflection\.Metadata|System\.Net\.(HttpListener|Security|Sockets|Mail|Quic)|System\.Linq\.Parallel|System\.Text\.RegularExpressions|System\.Text\.Encoding\.CodePages|System\.Security\.Cryptography\.(Pkcs|Xml)|System\.CodeDom|System\.ComponentModel\.TypeConverter|System\.Threading\.Tasks\.Dataflow|System\.Transactions\.Local|System\.Private\.Xml\.Linq|System\.Configuration\.ConfigurationManager|System\.Diagnostics\.EventLog\.Messages|Microsoft\.VisualBasic\.Forms)$'))" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
+</Project>

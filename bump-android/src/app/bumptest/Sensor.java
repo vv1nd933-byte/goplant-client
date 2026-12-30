@@ -117,19 +117,30 @@ final class Sensor {
         });
     }
 
-    /** Connects again on the same Wi-Fi, which drops everything the sensor has queued. */
-    void reopen() {
-        final Network network = current;
+    /** Closes the socket but stays on the sensor's Wi-Fi, so that the page can still reopen(). */
+    private void drop() {
         final ConnectivityManager.NetworkCallback keep = joined;
         joined = null; // close() must not leave the sensor's network
         close();
         joined = keep;
+    }
+
+    /** Connects again on the same Wi-Fi, which drops everything the sensor has queued. */
+    void reopen() {
+        final Network network = current;
+        drop();
         final int id = session;
         new Thread("sensor-reconnect") {
             @Override public void run() {
                 Socket s = network == null ? null : connect(network, 4);
                 if (s != null) opened(id, network, s);
-                else fail(id, "Датчик не отвечает. Подключитесь ещё раз.");
+                else main.post(new Runnable() {
+                    @Override public void run() {
+                        if (id != session) return;
+                        drop(); // the page decides whether to try again or to close()
+                        listener.failed("Датчик не отвечает. Подключитесь ещё раз.");
+                    }
+                });
             }
         }.start();
     }
@@ -173,7 +184,10 @@ final class Sensor {
             private boolean used;
 
             @Override public void onAvailable(final Network network) {
-                if (used) return;
+                if (used) {
+                    if (joined == this) current = network; // the phone came back to the sensor's Wi-Fi, reopen() will use it
+                    return;
+                }
                 used = true;
                 new Thread("sensor-connect") {
                     @Override public void run() {
@@ -182,6 +196,10 @@ final class Sensor {
                         else fail(id, "Телефон подключился к сети датчика, но датчик не отвечает. Повторите подключение.");
                     }
                 }.start();
+            }
+
+            @Override public void onLost(Network network) {
+                if (joined == this && network.equals(current)) current = null; // nothing to reopen() until it is back
             }
 
             // Android 8+: the network was not found or the user closed the dialog.
@@ -263,7 +281,7 @@ final class Sensor {
                 main.post(new Runnable() {
                     @Override public void run() {
                         if (id != session) return;
-                        close();
+                        drop();
                         listener.closed();
                     }
                 });

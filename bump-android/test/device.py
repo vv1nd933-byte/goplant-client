@@ -8,6 +8,7 @@ def adb(*a, check=True):
 
 
 def screen():
+    adb("shell", "rm", "-f", "/sdcard/ui.xml")  # a failed dump must not leave the previous one
     adb("shell", "uiautomator", "dump", "/sdcard/ui.xml", check=False)
     try:
         nodes = list(ET.fromstring(adb("exec-out", "cat", "/sdcard/ui.xml").decode()).iter("node"))
@@ -62,6 +63,7 @@ try:
     # the strikes must survive a restart of the app
     adb("shell", "am", "force-stop", "app.bumptest")
     adb("shell", "am", "start", "-W", "-n", "app.bumptest/.MainActivity")
+    wait("^Подключить датчик$")  # the page is back
     tap("^Поделиться архивом$", scroll=True)
     wait(r"BumpTest_.*\.zip", seconds=30)
     time.sleep(2)
@@ -79,5 +81,5 @@ finally:
     log = adb("logcat", "-d", check=False)
     open("logcat.txt", "wb").write(log)
     for line in log.decode(errors="replace").split("\n"):
-        if re.search(r" W Sensor|NetworkMonitor/|ConnectivityService: .*CONNECTED|wpa_supplicant.*(CTRL-EVENT-(DIS)?CONNECTED)|FATAL EXCEPTION", line):
+        if re.search(r" W Sensor|NetworkMonitor/|ConnectivityService: .*CONNECTED|wpa_supplicant.*(CTRL-EVENT-(DIS)?CONNECTED)|FATAL EXCEPTION|ActivityTaskManager: (START|Displayed)|ActivityManager: (Killing|Force stopping|Process)", line):
             print("log", line[:220])

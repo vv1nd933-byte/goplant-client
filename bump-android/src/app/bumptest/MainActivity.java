@@ -25,6 +25,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 
 import org.json.JSONObject;
 
@@ -35,7 +36,8 @@ public final class MainActivity extends Activity implements Sensor.Listener {
 
     private WebView web;
     private Sensor sensor;
-    private File archive; // written by the page through Bridge
+    private File archive; // the last file written by the page through Bridge
+    private ArrayList<File> files = new ArrayList<>(); // all files of this sending
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -175,11 +177,19 @@ public final class MainActivity extends Activity implements Sensor.Listener {
             File dir = FileShare.dir(MainActivity.this);
             File[] old = dir.listFiles();
             if (old != null) for (File f : old) f.delete();
+            files = new ArrayList<>();
+            return fileNext(name);
+        }
+
+        /** One more file for the same sending. */
+        @JavascriptInterface public boolean fileNext(String name) {
+            File dir = FileShare.dir(MainActivity.this);
             try {
                 if (!dir.isDirectory() && !dir.mkdirs()) return false;
                 if (out != null) out.close();
                 archive = new File(dir, name.replace('/', '_'));
                 out = new FileOutputStream(archive);
+                files.add(archive);
                 return true;
             } catch (IOException e) {
                 return false;
@@ -216,10 +226,15 @@ public final class MainActivity extends Activity implements Sensor.Listener {
     }
 
     private void share() {
-        Uri uri = FileShare.uri(archive);
-        Intent send = new Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri)
-                .putExtra(Intent.EXTRA_SUBJECT, archive.getName()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        send.setClipData(ClipData.newRawUri(archive.getName(), uri));
+        ArrayList<Uri> uris = new ArrayList<>();
+        for (File file : files) uris.add(FileShare.uri(this, file));
+        Intent send = new Intent(uris.size() > 1 ? Intent.ACTION_SEND_MULTIPLE : Intent.ACTION_SEND).setType(FileShare.type(archive.getName()))
+                .putExtra(Intent.EXTRA_SUBJECT, files.get(0).getName()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (uris.size() > 1) send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+        else send.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+        ClipData clip = ClipData.newRawUri(files.get(0).getName(), uris.get(0));
+        for (int i = 1; i < uris.size(); i++) clip.addItem(new ClipData.Item(uris.get(i)));
+        send.setClipData(clip);
         startActivity(Intent.createChooser(send, null));
     }
 
